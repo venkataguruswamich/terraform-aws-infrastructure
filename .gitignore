@@ -1,0 +1,46 @@
+# Local Terraform directories & state files (NEVER commit state!)
+**/.terraform/*
+*.tfstate
+*.tfstate.*
+*.tfstate.backup
+*.tflock
+crash.log
+crash.*.log
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+.terraformrc
+terraform.rc
+
+# Sensitive tfvars & backend configs (commit only .example files)
+*.tfvars
+!*.tfvars.example
+*.tfvars.json
+backend.hcl
+!backend.hcl.example
+tfplan
+*.tfplan
+
+# Secrets & environment
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.crt
+credentials.json
+
+# Scan reports & Python cache
+reports/
+*.sarif
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# IDE & OS
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+*.log

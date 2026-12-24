@@ -1,0 +1,16 @@
+services:
+  web-app:
+    build:
+      context: ./app
+      dockerfile: Dockerfile
+    container_name: terraform-demo-web-app
+    restart: unless-stopped
+    environment:
+      APP_ENV: ${APP_ENV:-dev}
+      APP_PORT: 8080
+      APP_MESSAGE: ${APP_MESSAGE:-Hello from Multi-Tier Terraform AWS Infrastructure}
+    ports:
+      - "${APP_PORT:-8080}:8080"
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
