@@ -1,0 +1,14 @@
+framework:
+  - terraform
+compact: true
+quiet: false
+skip-check:
+  # Optional ACM cert in learning labs
+  - CKV_AWS_2
+  - CKV_AWS_103
+  # S3 access logging & KMS CMK skipped to keep beginner lab costs minimal
+  - CKV_AWS_18
+  - CKV_AWS_144
+  - CKV_AWS_145
+  - CKV_AWS_158
+  - CKV2_AWS_62

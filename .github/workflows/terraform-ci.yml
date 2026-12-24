@@ -1,0 +1,43 @@
+name: Terraform CI Validation
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    name: Format, Validate, Test & Security Scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Run sample app tests
+        run: cd app && python3 -m unittest -v
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: '1.11.4'
+      - name: Terraform fmt check
+        run: terraform fmt -check -recursive
+      - name: Terraform validate (root)
+        run: |
+          terraform init -backend=false
+          terraform validate
+      - name: Terraform validate (bootstrap)
+        run: |
+          cd bootstrap
+          terraform init -backend=false
+          terraform validate
+      - name: Trivy IaC scan
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          scan-type: config
+          scan-ref: .
+          severity: HIGH,CRITICAL
+          exit-code: '1'

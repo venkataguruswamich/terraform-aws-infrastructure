@@ -1,0 +1,13 @@
+title = "Gitleaks Configuration - Terraform AWS Infrastructure"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Allow example placeholders in docs and .example files"
+paths = [
+  '''^envs/.*/.*\.example$''',
+  '''^\.env\.example$''',
+  '''^docs/.*\.md$''',
+  '''^README\.md$'''
+]
