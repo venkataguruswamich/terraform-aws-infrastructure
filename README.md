@@ -1,4 +1,4 @@
-# Project 02: Infrastructure as Code with Terraform
+# Infrastructure as Code with Terraform
 
 A complete, modular, multi-tier **AWS infrastructure** provisioned with **Terraform >= 1.10**, featuring a custom multi-AZ VPC, public/private subnets, Internet Gateway, optional NAT Gateway, Application Load Balancer, Auto Scaling EC2 compute with IMDSv2 and SSM Session Manager, least-privilege IAM & Security Groups, S3 asset bucket, **S3 remote state with native S3 lockfiles (`use_lockfile = true`)**, CloudWatch monitoring/logs/alarms, security scanning configs, and a working Python web application with automated tests and Docker support.
 
