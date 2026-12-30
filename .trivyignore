@@ -1,0 +1,16 @@
+# Intentional architectural decisions for Free Tier / dev lab compatibility:
+# 1. Use free SSE-S3 (AES256) instead of ~$1/mo KMS Customer Managed Keys
+AVD-AWS-0132
+AWS-0132
+
+# 2. ALB is intentionally internet-facing to serve the public web app
+AVD-AWS-0053
+AWS-0053
+
+# 3. HTTP listener on port 80 is allowed when no ACM certificate is provided in dev
+AVD-AWS-0054
+AWS-0054
+
+# 4. Outbound HTTPS (443) is required for SSM Session Manager, CloudWatch, S3, and OS updates
+AVD-AWS-0104
+AWS-0104
