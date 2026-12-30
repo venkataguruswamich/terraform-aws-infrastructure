@@ -35,6 +35,18 @@ variable "flow_logs_retention_days" {
   default     = 14
 }
 
+variable "enable_s3_endpoint" {
+  description = "Create a free S3 VPC Gateway Endpoint so S3 traffic avoids NAT data charges and the public internet"
+  type        = bool
+  default     = true
+}
+
+variable "kms_key_arn" {
+  description = "Optional KMS CMK ARN for encrypting VPC Flow Logs in CloudWatch"
+  type        = string
+  default     = ""
+}
+
 variable "tags" {
   description = "Common tags applied to all resources"
   type        = map(string)

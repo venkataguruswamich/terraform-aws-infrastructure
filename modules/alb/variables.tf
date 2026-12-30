@@ -36,6 +36,24 @@ variable "certificate_arn" {
   default     = ""
 }
 
+variable "enable_alb_access_logs" {
+  description = "Enable ALB access logs stored in a private encrypted S3 bucket"
+  type        = bool
+  default     = false
+}
+
+variable "force_destroy_logs_bucket" {
+  description = "Allow destroying the ALB access logs bucket if non-empty (true for dev, false for prod)"
+  type        = bool
+  default     = false
+}
+
+variable "enable_waf" {
+  description = "Associate a regional AWS WAFv2 Web ACL with the ALB (adds hourly fee; disable in dev)"
+  type        = bool
+  default     = false
+}
+
 variable "tags" {
   description = "Common tags"
   type        = map(string)

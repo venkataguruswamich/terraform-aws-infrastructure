@@ -93,10 +93,24 @@ resource "aws_route_table_association" "private" {
   route_table_id = aws_route_table.private.id
 }
 
+data "aws_region" "current" {}
+
+# Free S3 VPC Gateway Endpoint — keeps S3 traffic inside AWS backbone (zero NAT data fees)
+resource "aws_vpc_endpoint" "s3" {
+  count             = var.enable_s3_endpoint ? 1 : 0
+  vpc_id            = aws_vpc.this.id
+  service_name      = "com.amazonaws.${data.aws_region.current.name}.s3"
+  vpc_endpoint_type = "Gateway"
+  route_table_ids   = [aws_route_table.public.id, aws_route_table.private.id]
+
+  tags = merge(var.tags, { Name = "${var.name_prefix}-s3-endpoint" })
+}
+
 # VPC Flow Logs for network visibility & security auditing
 resource "aws_cloudwatch_log_group" "flow_logs" {
   name              = "/aws/vpc/${var.name_prefix}-flow-logs"
   retention_in_days = var.flow_logs_retention_days
+  kms_key_id        = var.kms_key_arn != "" ? var.kms_key_arn : null
   tags              = var.tags
 }
 

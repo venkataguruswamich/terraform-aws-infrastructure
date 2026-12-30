@@ -120,3 +120,27 @@ variable "extra_tags" {
   type        = map(string)
   default     = {}
 }
+
+variable "enable_s3_endpoint" {
+  description = "Create a free S3 VPC Gateway Endpoint so S3 traffic avoids NAT data fees and the public internet"
+  type        = bool
+  default     = true
+}
+
+variable "enable_alb_access_logs" {
+  description = "Enable ALB access logs stored in a private encrypted S3 bucket (false in dev, true in prod)"
+  type        = bool
+  default     = false
+}
+
+variable "enable_waf" {
+  description = "Associate a regional AWS WAFv2 Web ACL with the ALB (false in dev to avoid hourly WAF fees)"
+  type        = bool
+  default     = false
+}
+
+variable "enable_kms_cmk" {
+  description = "Create a rotating KMS Customer-Managed Key for S3, CloudWatch Logs, and SNS (false in dev, true in prod)"
+  type        = bool
+  default     = false
+}

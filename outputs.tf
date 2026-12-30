@@ -42,3 +42,23 @@ output "cloudwatch_dashboard_name" {
   description = "CloudWatch overview dashboard name"
   value       = module.monitoring.dashboard_name
 }
+
+output "s3_endpoint_id" {
+  description = "ID of the free S3 VPC Gateway Endpoint (empty if disabled)"
+  value       = module.vpc.s3_endpoint_id
+}
+
+output "kms_key_arn" {
+  description = "ARN of the optional KMS Customer-Managed Key (empty if disabled)"
+  value       = local.kms_key_arn
+}
+
+output "alb_access_logs_bucket_name" {
+  description = "S3 bucket storing ALB access logs (empty if disabled)"
+  value       = module.alb.access_logs_bucket_name
+}
+
+output "waf_web_acl_arn" {
+  description = "ARN of the optional AWS WAFv2 Web ACL (empty if disabled)"
+  value       = module.alb.waf_web_acl_arn
+}

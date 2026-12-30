@@ -35,6 +35,12 @@ variable "alarm_email" {
   default     = ""
 }
 
+variable "kms_key_arn" {
+  description = "Optional KMS CMK ARN for encrypting SNS alert topic"
+  type        = string
+  default     = ""
+}
+
 variable "tags" {
   description = "Common tags"
   type        = map(string)

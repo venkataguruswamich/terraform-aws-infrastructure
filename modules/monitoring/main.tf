@@ -1,7 +1,8 @@
 resource "aws_sns_topic" "alerts" {
-  count = var.alarm_email != "" ? 1 : 0
-  name  = "${var.name_prefix}-alerts"
-  tags  = var.tags
+  count             = var.alarm_email != "" ? 1 : 0
+  name              = "${var.name_prefix}-alerts"
+  kms_master_key_id = var.kms_key_arn != "" ? var.kms_key_arn : null
+  tags              = var.tags
 }
 
 resource "aws_sns_topic_subscription" "email" {

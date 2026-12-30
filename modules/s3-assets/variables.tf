@@ -9,6 +9,12 @@ variable "force_destroy" {
   default     = false
 }
 
+variable "kms_key_arn" {
+  description = "Optional KMS CMK ARN for SSE-KMS encryption (falls back to AES256 when empty)"
+  type        = string
+  default     = ""
+}
+
 variable "tags" {
   description = "Common tags"
   type        = map(string)

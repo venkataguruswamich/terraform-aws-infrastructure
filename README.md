@@ -6,7 +6,42 @@ A complete, modular, multi-tier **AWS infrastructure** provisioned with **Terraf
 
 ## 1. Project Introduction & Business Use Case
 
-Manually clicking through the AWS Console causes configuration drift, security mistakes, and unreproducible environments. This project replaces manual setup with version-controlled, reusable **Terraform modules** so you can spin up identical `dev` and `prod` multi-tier environments safely and tear them down cleanly to stop billing.
+### The Business Problem
+Provisioning cloud infrastructure manually in the AWS Console (**"ClickOps"**) introduces serious operational, security, and financial risks:
+- **Configuration drift & unreproducible environments:** `dev` and `prod` gradually diverge, causing "works in dev, breaks in prod" outages.
+- **Over-permissive network & identity exposure:** Exposed SSH port `22`, public compute subnets, long-lived IAM access keys, and SSRF-vulnerable IMDSv1 metadata endpoints.
+- **Unencrypted storage & weak observability:** Unencrypted disks/buckets/logs and missing alarms that delay incident detection.
+- **State corruption during collaboration:** Local or unlocked state files risk concurrent edits overwriting live infrastructure.
+- **Unexpected cloud bills:** Always-on NAT Gateways, WAFs, or forgotten lab resources silently accumulate hourly charges.
+
+### The Engineering Solution
+This repository replaces manual setup with **version-controlled, modular Terraform (`>= 1.10`)** and automated **shift-left DevSecOps gates**:
+- **Reusable multi-tier modules:** 8 cohesive modules (`vpc`, `security-groups`, `iam`, `kms`, `s3-assets`, `alb`, `compute`, `monitoring`) orchestrated from `main.tf`.
+- **Safe remote state & native locking:** Encrypted, versioned S3 backend (`bootstrap/main.tf`) using Terraform 1.10+ native conditional-write lockfiles (`use_lockfile = true`) — no DynamoDB table required.
+- **Zero-SSH, Zero-Trust compute:** Multi-AZ VPC isolation with **SG chaining (`ALB -> EC2 :8080` only)**, **IMDSv2 enforced**, **SSM Session Manager** shell access, and a **free S3 VPC Gateway Endpoint** (`enable_s3_endpoint = true`).
+- **Hardened ingress & encryption at rest:** ALB drops invalid header fields (`drop_invalid_header_fields = true`), supports optional **ALB Access Logs** and **AWS WAFv2**, and optional rotating **KMS CMK** encryption for S3 assets, CloudWatch Log Groups, and SNS alerts.
+- **Shift-left CI/CD compliance:** GitHub Actions (`.github/workflows/terraform-ci.yml`) runs Python unit tests, `terraform fmt`, `terraform validate`, `TFLint`, `Gitleaks`, `Checkov`, and `Trivy` on every pull request, plus a template for passwordless **OIDC `terraform plan` & daily drift detection** (`.github/workflows/terraform-plan-oidc.yml.example`).
+
+### Dual-Mode FinOps Strategy (`dev` vs. `prod`)
+| Feature Flag | `envs/dev` (Low-Cost Lab) | `envs/prod` (Hardened HA) | Why It Matters |
+| --- | --- | --- | --- |
+| `enable_nat_gateway` | `false` | `true` | Avoids NAT Gateway hourly charges during learning; enforces private EC2 subnets in `prod` |
+| `enable_s3_endpoint` | `true` | `true` | **Free** S3 Gateway Endpoint eliminates NAT data-processing fees for S3 traffic |
+| `enable_alb_access_logs` | `false` | `true` | Captures forensic HTTP request logs in encrypted S3 for `prod` auditing |
+| `enable_waf` | `false` | `false` *(set `true` as needed)* | Optional AWS WAFv2 Managed Rules; disabled by default to avoid hourly WAF fees |
+| `enable_kms_cmk` | `false` | `true` | Saves ~\$1/mo in `dev`; enables rotating CMK encryption in `prod` |
+| `instance_type` / ASG | `t3.micro` (`1–2`) | `t3.small` (`2–6`) | Right-sized lab footprint vs. multi-AZ auto-scaling capacity |
+
+### Business Value & Module Mapping Table
+| Enterprise Requirement | Implementation in This Repository | Exact File(s) / Module(s) |
+| --- | --- | --- |
+| **Zero-Trust Network & Access** | No SSH port `22`, SG-to-SG chaining (`:8080`), IMDSv2, SSM Session Manager, private subnets in `prod` | `modules/security-groups/`, `modules/iam/`, `modules/compute/` |
+| **High Availability & Resilience** | Multi-AZ VPC (2 AZs), ALB health checks (`/health`), ASG rolling refreshes & CPU target tracking | `modules/vpc/`, `modules/alb/`, `modules/compute/` |
+| **State Integrity & Collaboration** | Encrypted, versioned S3 remote state with `use_lockfile = true` & `prevent_destroy = true` | `backend.tf`, `bootstrap/main.tf`, `envs/*/backend.hcl.example` |
+| **Encryption & Edge Hardening** | Optional rotating KMS CMK, `drop_invalid_header_fields = true`, optional ALB Access Logs & WAFv2, TLS-only S3 | `modules/kms/`, `modules/alb/`, `modules/s3-assets/` |
+| **FinOps Cost Control** | Feature flags for NAT/WAF/KMS/logs, free S3 Gateway Endpoint, OmniCloud FinOps dashboard (`app/`) | `variables.tf`, `locals.tf`, `envs/*/*.example`, `app/` |
+| **Observability & Incident Response** | App logs, VPC Flow Logs, 3 CloudWatch alarms, overview dashboard, SNS email alerts | `main.tf`, `modules/vpc/`, `modules/monitoring/` |
+| **Automated DevSecOps Compliance** | `fmt`, `validate`, `TFLint`, `Gitleaks`, `Checkov`, `Trivy` on PRs + OIDC drift-detection template | `.github/workflows/terraform-ci.yml`, `.github/workflows/terraform-plan-oidc.yml.example`, `scripts/security-scan.sh` |
 
 ---
 
@@ -41,18 +76,20 @@ terraform-aws-infrastructure/
 ├── bootstrap/
 │   └── main.tf                 # Encrypted, versioned S3 state bucket (prevent_destroy = true)
 ├── modules/
-│   ├── vpc/                    # VPC, public/private subnets, IGW, optional NAT, Flow Logs
+│   ├── vpc/                    # VPC, subnets, IGW, optional NAT, free S3 endpoint, Flow Logs
 │   ├── security-groups/        # ALB SG & App SG (port 8080 only; no SSH port 22)
-│   ├── iam/                    # EC2 IAM Role, instance profile (SSM + scoped S3 + CW Logs)
+│   ├── iam/                    # EC2 IAM Role (SSM + scoped S3 + CW Logs + Cost Explorer)
+│   ├── kms/                    # Optional rotating KMS CMK for S3, CW Logs & SNS
 │   ├── s3-assets/              # Private encrypted versioned S3 assets bucket (TLS only)
-│   ├── alb/                    # ALB, Target Group (/health), HTTP + optional HTTPS redirect
+│   ├── alb/                    # Hardened ALB, optional access logs & WAFv2, HTTP/HTTPS
 │   ├── compute/                # Launch Template (IMDSv2, gp3), ASG, user_data, CPU scaling
-│   └── monitoring/             # CloudWatch Dashboard, 3 Alarms, optional SNS email topic
+│   └── monitoring/             # CloudWatch Dashboard, 3 Alarms, optional KMS-encrypted SNS
 ├── envs/
 │   ├── dev/                    # backend.hcl.example & terraform.tfvars.example (no NAT)
 │   └── prod/                   # backend.hcl.example & terraform.tfvars.example (NAT + HA)
-├── app/                        # Cloud-agnostic Python web app, unit tests & Dockerfile
+├── app/                        # OmniCloud FinOps Python web app, UI templates, tests & Docker
 ├── scripts/                    # bootstrap-state, validate, provision, destroy, security-scan
+├── .github/workflows/          # terraform-ci.yml & terraform-plan-oidc.yml.example
 ├── .tflint.hcl, .checkov.yaml  # IaC linting & security policy configs
 ├── docker-compose.yml          # Local container test setup
 └── docs/                       # architecture-diagram.png, terraform-code-flow.png & guides
@@ -86,9 +123,12 @@ terraform-aws-infrastructure/
 
 ## 5. Step-by-Step Deployment & Local Run Guide
 
-All commands below match the actual scripts and flags in `scripts/` and `envs/`.
+Click any stage below to expand its exact commands, flags, and verification notes. All commands match `scripts/` and `envs/`.
 
-### Stage 1: Local Testing (Zero Cloud Account Needed)
+<details open>
+<summary><strong>▶ Stage 1: Local Testing (Zero AWS Account Needed)</strong></summary>
+<br>
+
 ```bash
 git clone https://github.com/venkataguruswamich/terraform-aws-infrastructure.git
 cd terraform-aws-infrastructure
@@ -100,7 +140,7 @@ chmod +x scripts/*.sh
 # 2. Optional: run local security scans (gitleaks, trivy, checkov if installed)
 ./scripts/security-scan.sh
 
-# 3. Optional: run the Python web app locally via Docker Compose
+# 3. Optional: run OmniCloud FinOps locally via Docker Compose
 cp .env.example .env
 docker compose up --build -d
 curl -s http://localhost:8080/health
@@ -108,7 +148,14 @@ curl -s http://localhost:8080/info
 docker compose down
 ```
 
-### Stage 2: AWS Prerequisites & Authentication
+**Expected output:** All Python unit tests print `OK`, `terraform validate` prints `Success! The configuration is valid.`, and `/health` returns `{"status": "UP", "service": "terraform-web-app"}`.
+
+</details>
+
+<details>
+<summary><strong>▶ Stage 2: AWS Prerequisites & Authentication</strong></summary>
+<br>
+
 Authenticate with short-lived credentials (AWS SSO, IAM role, or temporary env vars — **never commit keys**). See [Section 6](#6-how-to-generate-credentials--keys-aws-azure--gcp) for full key generation steps across AWS, Azure, and GCP.
 
 ```bash
@@ -116,7 +163,12 @@ aws sso login   # or configure your IAM role / AWS CLI profile
 aws sts get-caller-identity
 ```
 
-### Stage 3: Remote State Bootstrap (One-Time Setup)
+</details>
+
+<details>
+<summary><strong>▶ Stage 3: Remote State Bootstrap (One-Time Setup)</strong></summary>
+<br>
+
 Creates the versioned, AES256-encrypted, TLS-only S3 bucket (`prevent_destroy = true`) for Terraform remote state and native lockfiles (`use_lockfile = true`):
 
 ```bash
@@ -124,7 +176,12 @@ Creates the versioned, AES256-encrypted, TLS-only S3 bucket (`prevent_destroy = 
 ./scripts/bootstrap-state.sh my-unique-tfstate-bucket-2026 ap-south-1
 ```
 
-### Stage 4: Environment Configuration & Provisioning
+</details>
+
+<details>
+<summary><strong>▶ Stage 4: Dev Environment Configuration & Provisioning</strong></summary>
+<br>
+
 ```bash
 cp envs/dev/backend.hcl.example envs/dev/backend.hcl
 cp envs/dev/terraform.tfvars.example envs/dev/terraform.tfvars
@@ -137,7 +194,12 @@ cp envs/dev/terraform.tfvars.example envs/dev/terraform.tfvars
 ./scripts/provision.sh dev
 ```
 
-### Stage 5: Verification & Cleanup (Dev)
+</details>
+
+<details>
+<summary><strong>▶ Stage 5: Verification & Cleanup (Dev)</strong></summary>
+<br>
+
 ```bash
 # 1. Test live ALB endpoints
 ALB_URL=$(terraform output -raw app_url)
@@ -157,6 +219,8 @@ aws ssm start-session --target "${INSTANCE_ID}" --region ap-south-1
 #    Note: bootstrap/ S3 state bucket stays protected (prevent_destroy = true).
 ./scripts/destroy.sh dev
 ```
+
+</details>
 
 ---
 
@@ -185,73 +249,162 @@ The production environment deploys a resilient, multi-AZ architecture using the 
 
 > **Why Public ALB + Private EC2 Subnets?** Placing the **ALB in public subnets** allows it to accept HTTP/HTTPS requests from internet users via the Internet Gateway. Placing **EC2 instances in private subnets** (`enable_nat_gateway = true`) removes direct public IPs and internet ingress, shrinking the attack surface to only ALB-forwarded traffic on port `8080`. Outbound traffic (OS updates, SSM Session Manager, CloudWatch agent, S3) routes safely through the NAT Gateway.
 
-### Exact Production Deployment Order
+### Exact Production Deployment Order (Click Any Step to Expand)
 
-1. **Clone the repository:**
-   ```bash
-   git clone https://github.com/venkataguruswamich/terraform-aws-infrastructure.git
-   cd terraform-aws-infrastructure
-   chmod +x scripts/*.sh
-   ```
-2. **Install and verify Terraform and AWS CLI:**
-   ```bash
-   terraform version   # Requires >= 1.10.0
-   aws --version       # AWS CLI v2
-   ```
-3. **Authenticate using an AWS profile** (never hardcode keys):
-   ```bash
-   export AWS_PROFILE="<YOUR_AWS_PROFILE>"
-   aws sso login --profile "${AWS_PROFILE}"   # omit if using an IAM profile/keys
-   ```
-4. **Verify AWS identity:**
-   ```bash
-   aws sts get-caller-identity --profile "${AWS_PROFILE}"
-   ```
-5. **Run local validation and security scans:**
-   ```bash
-   ./scripts/validate.sh
-   ./scripts/security-scan.sh
-   ```
-6. **Bootstrap the remote state S3 bucket** (once per AWS account):
-   ```bash
-   ./scripts/bootstrap-state.sh <YOUR_UNIQUE_TFSTATE_BUCKET> ap-south-1
-   ```
-7. **Configure `envs/prod/backend.hcl`:**
-   ```bash
-   cp envs/prod/backend.hcl.example envs/prod/backend.hcl
-   # Update: bucket = "<YOUR_UNIQUE_TFSTATE_BUCKET>"
-   # Keep:   key = "prod/terraform.tfstate", region = "ap-south-1", encrypt = true, use_lockfile = true
-   ```
-8. **Initialize Terraform with the production backend:**
-   ```bash
-   terraform init -reconfigure -backend-config=envs/prod/backend.hcl
-   ```
-9. **Create `envs/prod/terraform.tfvars` from the example:**
-   ```bash
-   cp envs/prod/terraform.tfvars.example envs/prod/terraform.tfvars
-   ```
-10. **Configure production variables** inside `envs/prod/terraform.tfvars`:
-    - Set `alarm_email = "<YOUR_ALERT_EMAIL>"` for SNS notifications.
-    - Keep `enable_nat_gateway = true`, `instance_type = "t3.small"`, `min_size = 2`, `desired_capacity = 2`, `max_size = 6`, and `force_destroy_buckets = false`.
-    - Leave `certificate_arn = ""` for an initial HTTP-only test, or provide a validated ACM certificate ARN in `ap-south-1` to enable HTTPS.
-11. **Run formatting and validation checks:**
-    ```bash
-    terraform fmt -check -recursive
-    terraform validate
-    ```
-12. **Generate and inspect the production plan:**
-    ```bash
-    terraform plan -var-file=envs/prod/terraform.tfvars -out=tfplan-prod
-    ```
-13. **Apply only after reviewing and approving the plan:**
-    ```bash
-    terraform apply tfplan-prod
-    rm -f tfplan-prod
-    ```
-    *(Alternatively, `./scripts/provision.sh prod` runs Steps 8, 11, 12, prompts `yes/no`, applies, and prints outputs.)*
-14. **Verify the deployed AWS resources and application** using the checks below.
+<details open>
+<summary><strong>▶ Step 1: Clone Repository & Prepare Scripts</strong></summary>
+<br>
 
-### Application Verification (`prod`)
+```bash
+git clone https://github.com/venkataguruswamich/terraform-aws-infrastructure.git
+cd terraform-aws-infrastructure
+chmod +x scripts/*.sh
+```
+
+</details>
+
+<details>
+<summary><strong>▶ Step 2: Install & Verify Terraform and AWS CLI</strong></summary>
+<br>
+
+```bash
+terraform version   # Requires >= 1.10.0
+aws --version       # AWS CLI v2
+```
+
+</details>
+
+<details>
+<summary><strong>▶ Step 3: Authenticate Using an AWS Profile</strong></summary>
+<br>
+
+Never hardcode AWS keys inside Terraform files or commit credentials:
+
+```bash
+export AWS_PROFILE="<YOUR_AWS_PROFILE>"
+aws sso login --profile "${AWS_PROFILE}"   # omit if using an IAM profile/keys
+```
+
+</details>
+
+<details>
+<summary><strong>▶ Step 4: Verify AWS Identity</strong></summary>
+<br>
+
+```bash
+aws sts get-caller-identity --profile "${AWS_PROFILE}"
+```
+
+Confirm the returned account and role match your target production account before continuing.
+
+</details>
+
+<details>
+<summary><strong>▶ Step 5: Run Local Validation & Security Scans</strong></summary>
+<br>
+
+```bash
+./scripts/validate.sh
+./scripts/security-scan.sh
+```
+
+</details>
+
+<details>
+<summary><strong>▶ Step 6: Bootstrap the S3 Remote State Bucket (One-Time)</strong></summary>
+<br>
+
+```bash
+./scripts/bootstrap-state.sh <YOUR_UNIQUE_TFSTATE_BUCKET> ap-south-1
+```
+
+Creates the versioned, AES256-encrypted, TLS-only state bucket with `prevent_destroy = true`.
+
+</details>
+
+<details>
+<summary><strong>▶ Step 7: Configure <code>envs/prod/backend.hcl</code></strong></summary>
+<br>
+
+```bash
+cp envs/prod/backend.hcl.example envs/prod/backend.hcl
+# Update: bucket = "<YOUR_UNIQUE_TFSTATE_BUCKET>"
+# Keep:   key = "prod/terraform.tfstate", region = "ap-south-1", encrypt = true, use_lockfile = true
+```
+
+</details>
+
+<details>
+<summary><strong>▶ Step 8: Initialize Terraform with the Production Backend</strong></summary>
+<br>
+
+```bash
+terraform init -reconfigure -backend-config=envs/prod/backend.hcl
+```
+
+</details>
+
+<details>
+<summary><strong>▶ Step 9: Create <code>envs/prod/terraform.tfvars</code> from Example</strong></summary>
+<br>
+
+```bash
+cp envs/prod/terraform.tfvars.example envs/prod/terraform.tfvars
+```
+
+</details>
+
+<details>
+<summary><strong>▶ Step 10: Configure Production Variables</strong></summary>
+<br>
+
+Edit `envs/prod/terraform.tfvars`:
+- Set `alarm_email = "<YOUR_ALERT_EMAIL>"` for SNS notifications.
+- Keep `enable_nat_gateway = true`, `enable_s3_endpoint = true`, `enable_alb_access_logs = true`, `enable_kms_cmk = true`, `instance_type = "t3.small"`, `min_size = 2`, `desired_capacity = 2`, `max_size = 6`, and `force_destroy_buckets = false`.
+- Optional: set `enable_waf = true` to attach AWS WAFv2 Managed Rules (adds hourly fee).
+- Leave `certificate_arn = ""` for initial HTTP-only testing, or provide a validated ACM certificate ARN in `ap-south-1` to enable HTTPS.
+
+</details>
+
+<details>
+<summary><strong>▶ Step 11: Run Formatting & Validation Checks</strong></summary>
+<br>
+
+```bash
+terraform fmt -check -recursive
+terraform validate
+```
+
+</details>
+
+<details>
+<summary><strong>▶ Step 12: Generate & Inspect the Production Terraform Plan</strong></summary>
+<br>
+
+```bash
+terraform plan -var-file=envs/prod/terraform.tfvars -out=tfplan-prod
+```
+
+Carefully review every resource to be created, modified, or destroyed before applying.
+
+</details>
+
+<details>
+<summary><strong>▶ Step 13: Apply Only After Reviewing & Approving the Plan</strong></summary>
+<br>
+
+```bash
+terraform apply tfplan-prod
+rm -f tfplan-prod
+```
+
+*(Alternatively, `./scripts/provision.sh prod` runs Steps 8, 11, 12, prompts `yes/no`, applies, and prints outputs.)*
+
+</details>
+
+<details>
+<summary><strong>▶ Step 14: Verify Deployed Application, ASG Instances & ALB Target Health</strong></summary>
+<br>
 
 Retrieve the live ALB DNS name and URL from Terraform outputs:
 ```bash
@@ -297,7 +450,11 @@ aws elbv2 describe-target-health \
   --output table
 ```
 
-### Monitoring & Notification Verification (`prod`)
+</details>
+
+<details>
+<summary><strong>▶ Monitoring & Notification Verification (CloudWatch & SNS)</strong></summary>
+<br>
 
 - **CloudWatch Dashboard:** Retrieve the name with `terraform output -raw cloudwatch_dashboard_name` (default: `tf-multitier-prod-overview`) and open **AWS Console → CloudWatch → Dashboards** in `ap-south-1`. It displays ALB request count & target 5XX errors, healthy vs. unhealthy hosts, and ASG average CPU utilization.
 - **Application Logs:** Retrieve the log group with `terraform output -raw app_log_group_name` (`/aws/ec2/tf-multitier-prod-webapp`). Tail recent events via:
@@ -314,7 +471,11 @@ aws elbv2 describe-target-health \
   3. `<prefix>-asg-high-cpu` — Triggers when ASG average `CPUUtilization` exceeds `80%` for 5 consecutive 60-second periods.
 - **SNS Email Notifications:** When `alarm_email` is set, Terraform creates an SNS topic (`<prefix>-alerts`) and an email subscription. **Email delivery will not work until the recipient opens the AWS confirmation email and clicks "Confirm subscription".** Verify status (`Confirmed` vs. `PendingConfirmation`) in **SNS → Topics → Subscriptions**.
 
-### HTTP Initial Testing & HTTPS / Custom Domain Configuration
+</details>
+
+<details>
+<summary><strong>▶ HTTP Initial Testing & HTTPS / Custom Domain Configuration</strong></summary>
+<br>
 
 - **Initial Deployment (HTTP-only):** When `certificate_arn = ""`, the ALB listens on port `80` using the AWS-generated DNS name (`<prefix>-alb-*.ap-south-1.elb.amazonaws.com`). **HTTP-only deployment is intended strictly for initial testing and must not be treated as a secure production website.**
 - **Enabling HTTPS Later (ACM + Custom Domain):**
@@ -327,7 +488,11 @@ aws elbv2 describe-target-health \
   7. Run `terraform apply tfplan-prod`.
   8. Verify HTTPS and HTTP-to-HTTPS redirection with `curl -I http://<your-domain>/health` (expect `301`) and `curl -i https://<your-domain>/health` (expect `200`).
 
-### Complete Production Cleanup
+</details>
+
+<details>
+<summary><strong>▶ Complete Production Cleanup (Safe Teardown & State Bucket Retention)</strong></summary>
+<br>
 
 > **Important:**
 > - **Root vs. Bootstrap State:** Production infrastructure is managed by the root Terraform configuration. The S3 state bucket created by `bootstrap/main.tf` is **separate** and has `prevent_destroy = true`. Running root `terraform destroy` **does not** delete the bootstrap state bucket.
@@ -342,7 +507,7 @@ aws elbv2 describe-target-health \
    ./scripts/destroy.sh prod
    # Type 'prod' when prompted after reviewing the destroy plan.
    ```
-   *(If `force_destroy_buckets = false` and objects exist inside the S3 assets bucket, empty or archive those objects first before re-running `terraform destroy`.)*
+   *(If `force_destroy_buckets = false` and objects exist inside the S3 assets or ALB logs bucket, empty or archive those objects first before re-running `terraform destroy`.)*
 2. **Verify production resources are removed:**
    ```bash
    # Check VPCs, ALBs, ASGs, NAT Gateways, EC2 instances, SGs, and assets bucket
@@ -367,6 +532,8 @@ aws elbv2 describe-target-health \
      1. Temporarily change `prevent_destroy = true` to `false` in `bootstrap/main.tf` (locally, without committing if you want to keep protection).
      2. Empty all object versions and delete markers from `<YOUR_UNIQUE_TFSTATE_BUCKET>`.
      3. Run `terraform destroy -var="state_bucket_name=<YOUR_UNIQUE_TFSTATE_BUCKET>" -var="aws_region=ap-south-1"` inside `bootstrap/`.
+
+</details>
 
 ---
 

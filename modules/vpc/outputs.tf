@@ -27,3 +27,8 @@ output "flow_logs_group_name" {
   description = "CloudWatch Log Group storing VPC Flow Logs"
   value       = aws_cloudwatch_log_group.flow_logs.name
 }
+
+output "s3_endpoint_id" {
+  description = "ID of the S3 VPC Gateway Endpoint (empty string if disabled)"
+  value       = var.enable_s3_endpoint ? aws_vpc_endpoint.s3[0].id : ""
+}
