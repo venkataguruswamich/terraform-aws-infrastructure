@@ -5,6 +5,7 @@ RUN addgroup -S appgroup -g 10001 \
 
 WORKDIR /app
 COPY --chown=appuser:appgroup server.py /app/server.py
+COPY --chown=appuser:appgroup templates /app/templates
 
 USER 10001:10001
 

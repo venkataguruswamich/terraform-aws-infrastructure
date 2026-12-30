@@ -46,6 +46,17 @@ data "aws_iam_policy_document" "app_least_privilege" {
     ]
     resources = ["${var.app_log_group_arn}:*"]
   }
+
+  # AWS Cost Explorer actions do not support resource-level permissions
+  statement {
+    sid    = "ReadCostExplorerMetrics"
+    effect = "Allow"
+    actions = [
+      "ce:GetCostAndUsage",
+      "ce:GetCostForecast"
+    ]
+    resources = ["*"]
+  }
 }
 
 resource "aws_iam_role_policy" "app_least_privilege" {

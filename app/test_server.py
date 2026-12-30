@@ -6,7 +6,7 @@ from http.server import HTTPServer
 from urllib.error import HTTPError
 from urllib.request import urlopen
 
-from server import AppHandler, build_health_payload, build_info_payload
+from server import AppHandler, build_health_payload, build_info_payload, build_multicloud_billing
 
 
 class TestTerraformWebApp(unittest.TestCase):
@@ -49,6 +49,31 @@ class TestTerraformWebApp(unittest.TestCase):
             self.assertEqual(resp.status, 200)
             html = resp.read().decode("utf-8")
             self.assertIn("Terraform Multi-Tier AWS Web Application", html)
+            self.assertIn("OmniCloud", html)
+
+    def test_multicloud_billing_all_usd(self) -> None:
+        with urlopen(f"http://127.0.0.1:{self.port}/api/v1/multicloud/billing?provider=all&currency=USD") as resp:
+            self.assertEqual(resp.status, 200)
+            data = json.loads(resp.read().decode("utf-8"))
+            self.assertEqual(data["currency"], "USD")
+            self.assertEqual(data["provider_filter"], "all")
+            providers = {svc["provider"] for svc in data["services"]}
+            self.assertEqual(providers, {"aws", "azure", "gcp"})
+
+    def test_multicloud_billing_filter_and_inr(self) -> None:
+        usd = build_multicloud_billing(provider="azure", currency="USD")
+        inr = build_multicloud_billing(provider="azure", currency="INR")
+        self.assertTrue(all(svc["provider"] == "azure" for svc in usd["services"]))
+        self.assertGreater(inr["summary"]["total_spend"], usd["summary"]["total_spend"])
+
+    def test_multicloud_csv_export(self) -> None:
+        with urlopen(f"http://127.0.0.1:{self.port}/api/v1/multicloud/export.csv?provider=gcp&currency=USD") as resp:
+            self.assertEqual(resp.status, 200)
+            self.assertIn("text/csv", resp.headers.get("Content-Type", ""))
+            body = resp.read().decode("utf-8")
+            self.assertIn("Provider,Service,Category,Cost (USD)", body)
+            self.assertIn("GCP,Cloud Run", body)
+            self.assertNotIn("AWS,", body)
 
     def test_not_found_returns_404(self) -> None:
         with self.assertRaises(HTTPError) as ctx:

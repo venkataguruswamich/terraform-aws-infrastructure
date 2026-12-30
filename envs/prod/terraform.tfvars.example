@@ -16,4 +16,4 @@ desired_capacity      = 2
 max_size              = 6
 force_destroy_buckets = false
 log_retention_days    = 30
-alarm_email           = "ops-alerts@example.com"
+alarm_email           = "venkataguruswamich@gmail.com"

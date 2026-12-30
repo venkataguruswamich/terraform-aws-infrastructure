@@ -1,0 +1,313 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>OmniCloud FinOps — Multi-Cloud Billing & Cost Intelligence</title>
+  <style>
+    :root {
+      --bg: #080C14;
+      --bg-card: rgba(15, 23, 42, 0.72);
+      --border: rgba(148, 163, 184, 0.16);
+      --text: #F1F5F9;
+      --muted: #94A3B8;
+      --aws: #FF9900;
+      --azure: #38BDF8;
+      --gcp: #34D399;
+      --accent: #818CF8;
+      --warn: #FBBF24;
+      --danger: #F87171;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      background:
+        radial-gradient(circle at 15% 10%, rgba(56, 189, 248, 0.12), transparent 36%),
+        radial-gradient(circle at 85% 15%, rgba(255, 153, 0, 0.10), transparent 34%),
+        radial-gradient(circle at 60% 90%, rgba(52, 211, 153, 0.08), transparent 40%),
+        var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      line-height: 1.5;
+    }
+    .container { max-width: 1280px; margin: 0 auto; padding: 28px 24px 48px; }
+    header {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+      gap: 16px; margin-bottom: 22px;
+    }
+    .brand h1 { font-size: 1.65rem; font-weight: 800; letter-spacing: -0.02em; }
+    .brand h1 span { color: var(--azure); }
+    .brand p { color: var(--muted); font-size: 0.88rem; margin-top: 2px; }
+    .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+    .pill-group {
+      display: inline-flex; background: rgba(15, 23, 42, 0.85);
+      border: 1px solid var(--border); border-radius: 10px; padding: 4px; gap: 4px;
+    }
+    .pill {
+      border: none; background: transparent; color: var(--muted);
+      padding: 6px 13px; border-radius: 7px; font-size: 0.82rem; font-weight: 600;
+      cursor: pointer; transition: all 0.18s ease;
+    }
+    .pill:hover { color: var(--text); }
+    .pill.active { background: rgba(56, 189, 248, 0.18); color: #E0F2FE; box-shadow: inset 0 0 0 1px rgba(56, 189, 248, 0.45); }
+    .btn-export {
+      background: linear-gradient(135deg, #2563EB, #4F46E5); color: #fff;
+      border: none; padding: 9px 15px; border-radius: 9px; font-size: 0.82rem;
+      font-weight: 700; cursor: pointer; text-decoration: none; display: inline-flex; align-items: center; gap: 6px;
+    }
+    .btn-export:hover { filter: brightness(1.1); }
+    .alert-bar {
+      background: rgba(251, 191, 36, 0.08); border: 1px solid rgba(251, 191, 36, 0.30);
+      border-radius: 12px; padding: 12px 16px; margin-bottom: 20px;
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px;
+      font-size: 0.85rem;
+    }
+    .alert-bar strong { color: var(--warn); }
+    .alert-tag {
+      background: rgba(251, 191, 36, 0.16); color: #FDE68A;
+      padding: 3px 9px; border-radius: 999px; font-size: 0.74rem; font-weight: 700;
+    }
+    .kpi-grid {
+      display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 16px; margin-bottom: 20px;
+    }
+    @media (max-width: 960px) { .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+    @media (max-width: 560px) { .kpi-grid { grid-template-columns: 1fr; } }
+    .card {
+      background: var(--bg-card); backdrop-filter: blur(14px);
+      border: 1px solid var(--border); border-radius: 14px; padding: 18px 20px;
+      box-shadow: 0 8px 28px rgba(0, 0, 0, 0.28);
+    }
+    .kpi-label { font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); font-weight: 600; }
+    .kpi-value { font-size: 1.7rem; font-weight: 800; margin-top: 8px; letter-spacing: -0.02em; }
+    .kpi-sub { font-size: 0.8rem; color: var(--muted); margin-top: 4px; }
+    .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; }
+    .section-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; gap: 10px; }
+    .section-head h2 { font-size: 1rem; font-weight: 700; }
+    .legend { display: flex; gap: 14px; font-size: 0.78rem; color: var(--muted); }
+    .chart-wrap { width: 100%; overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.86rem; }
+    th {
+      text-align: left; color: var(--muted); font-size: 0.74rem; text-transform: uppercase;
+      letter-spacing: 0.05em; padding: 10px 12px; border-bottom: 1px solid var(--border);
+    }
+    td { padding: 12px; border-bottom: 1px solid rgba(148, 163, 184, 0.08); }
+    tr:last-child td { border-bottom: none; }
+    .prov-badge {
+      display: inline-block; font-size: 0.72rem; font-weight: 700;
+      padding: 2px 8px; border-radius: 999px; text-transform: uppercase;
+    }
+    .prov-aws { background: rgba(255, 153, 0, 0.16); color: #FDBA74; }
+    .prov-azure { background: rgba(56, 189, 248, 0.16); color: #7DD3FC; }
+    .prov-gcp { background: rgba(52, 211, 153, 0.16); color: #6EE7B7; }
+    .bar-bg { width: 130px; height: 7px; border-radius: 999px; background: rgba(148, 163, 184, 0.18); overflow: hidden; }
+    .bar-fill { height: 100%; border-radius: 999px; }
+    .source-pill {
+      font-size: 0.72rem; padding: 2px 8px; border-radius: 999px;
+      border: 1px solid var(--border); color: var(--muted);
+    }
+    footer {
+      margin-top: 24px; display: flex; flex-wrap: wrap; justify-content: space-between;
+      gap: 10px; font-size: 0.78rem; color: var(--muted);
+    }
+    footer a { color: var(--azure); text-decoration: none; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div class="brand">
+        <h1>OmniCloud <span>FinOps</span></h1>
+        <p>Terraform Multi-Tier AWS Web Application &middot; Multi-Cloud Billing &amp; Cost Intelligence (AWS + Azure + GCP)</p>
+      </div>
+      <div class="controls">
+        <div class="pill-group" id="providerPills">
+          <button class="pill active" data-provider="all">All Clouds</button>
+          <button class="pill" data-provider="aws">AWS</button>
+          <button class="pill" data-provider="azure">Azure</button>
+          <button class="pill" data-provider="gcp">GCP</button>
+        </div>
+        <div class="pill-group" id="currencyPills">
+          <button class="pill active" data-currency="USD">USD ($)</button>
+          <button class="pill" data-currency="INR">INR (&#8377;)</button>
+        </div>
+        <a class="btn-export" id="exportBtn" href="/api/v1/multicloud/export.csv?provider=all&amp;currency=USD">&#8681; Export CSV</a>
+      </div>
+    </header>
+
+    <div class="alert-bar" id="alertBar">
+      <div><strong>Cost Arbitrage &amp; Waste Alert:</strong> <span id="alertText">Loading multi-cloud optimization insights...</span></div>
+      <span class="alert-tag" id="alertTag">Analyzing</span>
+    </div>
+
+    <section class="kpi-grid">
+      <div class="card">
+        <div class="kpi-label">Total Unified Spend</div>
+        <div class="kpi-value" id="kpiTotal">—</div>
+        <div class="kpi-sub" id="kpiForecast">Forecast: —</div>
+      </div>
+      <div class="card">
+        <div class="kpi-label"><span class="dot" style="background: var(--aws);"></span>AWS Share</div>
+        <div class="kpi-value" id="kpiAws">—</div>
+        <div class="kpi-sub" id="kpiAwsShare">—</div>
+      </div>
+      <div class="card">
+        <div class="kpi-label"><span class="dot" style="background: var(--azure);"></span>Azure Share</div>
+        <div class="kpi-value" id="kpiAzure">—</div>
+        <div class="kpi-sub" id="kpiAzureShare">—</div>
+      </div>
+      <div class="card">
+        <div class="kpi-label"><span class="dot" style="background: var(--gcp);"></span>GCP Share &amp; Credits Saved</div>
+        <div class="kpi-value" id="kpiGcp">—</div>
+        <div class="kpi-sub" id="kpiSaved">Free Tier Saved: —</div>
+      </div>
+    </section>
+
+    <section class="card" style="margin-bottom: 20px;">
+      <div class="section-head">
+        <h2>Stacked Multi-Cloud Daily Spend</h2>
+        <div class="legend">
+          <span><span class="dot" style="background: var(--aws);"></span>AWS</span>
+          <span><span class="dot" style="background: var(--azure);"></span>Azure</span>
+          <span><span class="dot" style="background: var(--gcp);"></span>GCP</span>
+          <span class="source-pill" id="dataSourcePill">Source: —</span>
+        </div>
+      </div>
+      <div class="chart-wrap">
+        <svg id="dailyChart" width="100%" height="230" viewBox="0 0 1180 230" preserveAspectRatio="xMidYMid meet"></svg>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="section-head">
+        <h2>Cross-Cloud Service Cost &amp; Free Tier Utilization</h2>
+        <span class="source-pill" id="rowCountPill">0 services</span>
+      </div>
+      <div style="overflow-x: auto;">
+        <table>
+          <thead>
+            <tr>
+              <th>Cloud</th>
+              <th>Service</th>
+              <th>Category</th>
+              <th>Cost</th>
+              <th>Free Tier Usage</th>
+              <th>Status</th>
+            </tr>
+          </thead>
+          <tbody id="serviceRows"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <footer>
+      <div>Environment: <strong>{{APP_ENV}}</strong> &middot; Host: <strong>{{HOSTNAME}}</strong></div>
+      <div>Endpoints: <a href="/health">/health</a> &middot; <a href="/info">/info</a> &middot; <a href="/api/v1/multicloud/billing">/api/v1/multicloud/billing</a></div>
+    </footer>
+  </div>
+
+  <script>
+    const state = { provider: 'all', currency: 'USD' };
+    const fmt = (val, currency) => {
+      const sym = currency === 'INR' ? '₹' : '$';
+      return sym + Number(val || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    };
+
+    async function loadData() {
+      const url = `/api/v1/multicloud/billing?provider=${state.provider}&currency=${state.currency}`;
+      document.getElementById('exportBtn').href = `/api/v1/multicloud/export.csv?provider=${state.provider}&currency=${state.currency}`;
+      const res = await fetch(url);
+      const data = await res.json();
+      const s = data.summary;
+
+      document.getElementById('kpiTotal').textContent = fmt(s.total_spend, data.currency);
+      document.getElementById('kpiForecast').textContent = `Month-end forecast: ${fmt(s.forecast_spend, data.currency)}`;
+      document.getElementById('kpiAws').textContent = fmt(s.providers.aws.spend, data.currency);
+      document.getElementById('kpiAwsShare').textContent = `${s.providers.aws.share_pct}% of unified spend`;
+      document.getElementById('kpiAzure').textContent = fmt(s.providers.azure.spend, data.currency);
+      document.getElementById('kpiAzureShare').textContent = `${s.providers.azure.share_pct}% of unified spend`;
+      document.getElementById('kpiGcp').textContent = fmt(s.providers.gcp.spend, data.currency);
+      document.getElementById('kpiSaved').textContent = `Credits/Free Tier saved: ${fmt(s.credits_saved, data.currency)}`;
+      document.getElementById('dataSourcePill').textContent = `AWS Source: ${data.aws_data_source}`;
+
+      if (data.alerts && data.alerts.length > 0) {
+        document.getElementById('alertText').textContent = data.alerts[0].message;
+        document.getElementById('alertTag').textContent = `Save ~${fmt(data.alerts[0].estimated_savings, data.currency)}/mo`;
+      }
+
+      renderChart(data.daily_spend || [], data.currency);
+      renderTable(data.services || [], data.currency);
+    }
+
+    function renderChart(days, currency) {
+      const svg = document.getElementById('dailyChart');
+      const maxVal = Math.max(1, ...days.map(d => d.aws + d.azure + d.gcp));
+      const padL = 48, padB = 30, chartH = 180, chartW = 1100;
+      const step = chartW / Math.max(1, days.length);
+      const barW = Math.min(44, step * 0.58);
+      let out = '';
+      for (let i = 0; i <= 4; i++) {
+        const y = 14 + (chartH / 4) * i;
+        const label = fmt(maxVal * (1 - i / 4), currency);
+        out += `<line x1="${padL}" y1="${y}" x2="${padL + chartW}" y2="${y}" stroke="rgba(148,163,184,0.12)" />`;
+        out += `<text x="${padL - 8}" y="${y + 4}" text-anchor="end" fill="#64748B" font-size="10">${label}</text>`;
+      }
+      days.forEach((d, idx) => {
+        const x = padL + idx * step + (step - barW) / 2;
+        const hGcp = (d.gcp / maxVal) * chartH;
+        const hAz = (d.azure / maxVal) * chartH;
+        const hAws = (d.aws / maxVal) * chartH;
+        const yBase = 14 + chartH;
+        out += `<rect x="${x}" y="${yBase - hAws}" width="${barW}" height="${hAws}" rx="2" fill="#FF9900" opacity="0.92"><title>${d.date} AWS: ${fmt(d.aws, currency)}</title></rect>`;
+        out += `<rect x="${x}" y="${yBase - hAws - hAz}" width="${barW}" height="${hAz}" rx="2" fill="#38BDF8" opacity="0.92"><title>${d.date} Azure: ${fmt(d.azure, currency)}</title></rect>`;
+        out += `<rect x="${x}" y="${yBase - hAws - hAz - hGcp}" width="${barW}" height="${hGcp}" rx="2" fill="#34D399" opacity="0.92"><title>${d.date} GCP: ${fmt(d.gcp, currency)}</title></rect>`;
+        out += `<text x="${x + barW / 2}" y="${yBase + 18}" text-anchor="middle" fill="#94A3B8" font-size="10">${d.date.slice(5)}</text>`;
+      });
+      svg.innerHTML = out;
+    }
+
+    function renderTable(services, currency) {
+      document.getElementById('rowCountPill').textContent = `${services.length} services`;
+      const body = document.getElementById('serviceRows');
+      body.innerHTML = services.map(svc => {
+        const pct = Math.min(100, Math.max(0, svc.free_tier_pct));
+        const fillColor = pct >= 85 ? '#F87171' : (pct >= 60 ? '#FBBF24' : '#34D399');
+        const statusColor = svc.status === 'Billed' ? '#FDBA74' : (svc.status === 'Watch' ? '#FDE68A' : '#6EE7B7');
+        return `<tr>
+          <td><span class="prov-badge prov-${svc.provider}">${svc.provider}</span></td>
+          <td><strong>${svc.service}</strong></td>
+          <td style="color:#94A3B8">${svc.category}</td>
+          <td><strong>${fmt(svc.cost, currency)}</strong></td>
+          <td>
+            <div style="display:flex;align-items:center;gap:8px;">
+              <div class="bar-bg"><div class="bar-fill" style="width:${pct}%;background:${fillColor};"></div></div>
+              <span style="font-size:0.78rem;color:#94A3B8">${pct}%</span>
+            </div>
+          </td>
+          <td style="color:${statusColor};font-weight:600">${svc.status}</td>
+        </tr>`;
+      }).join('');
+    }
+
+    document.querySelectorAll('#providerPills .pill').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('#providerPills .pill').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        state.provider = btn.dataset.provider;
+        loadData();
+      });
+    });
+
+    document.querySelectorAll('#currencyPills .pill').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('#currencyPills .pill').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        state.currency = btn.dataset.currency;
+        loadData();
+      });
+    });
+
+    loadData();
+  </script>
+</body>
+</html>

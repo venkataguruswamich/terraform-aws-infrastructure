@@ -137,12 +137,12 @@ cp envs/dev/terraform.tfvars.example envs/dev/terraform.tfvars
 ./scripts/provision.sh dev
 ```
 
-### Stage 5: Verification & Cleanup
+### Stage 5: Verification & Cleanup (Dev)
 ```bash
 # 1. Test live ALB endpoints
 ALB_URL=$(terraform output -raw app_url)
-curl -s "${ALB_URL}/health"
-curl -s "${ALB_URL}/info"
+curl -i "${ALB_URL}/health"
+curl -i "${ALB_URL}/info"
 
 # 2. Optional: connect to an ASG instance via AWS SSM Session Manager (no SSH key needed)
 ASG_NAME=$(terraform output -raw asg_name)
@@ -157,6 +157,216 @@ aws ssm start-session --target "${INSTANCE_ID}" --region ap-south-1
 #    Note: bootstrap/ S3 state bucket stays protected (prevent_destroy = true).
 ./scripts/destroy.sh dev
 ```
+
+---
+
+## 5A. Production Deployment Guide (`envs/prod/` — Verified AWS Architecture)
+
+The production environment deploys a resilient, multi-AZ architecture using the verified configuration in `envs/prod/terraform.tfvars.example`, `envs/prod/backend.hcl.example`, `main.tf`, `bootstrap/main.tf`, and `modules/*`.
+
+### Verified Production Configuration (`prod`)
+
+| Setting / Component | Verified Value / Configuration | Source |
+| --- | --- | --- |
+| **Cloud Provider & Region** | AWS — `ap-south-1` (Mumbai) | `envs/prod/terraform.tfvars.example` |
+| **Environment** | `prod` | `envs/prod/terraform.tfvars.example` |
+| **VPC CIDR** | `10.20.0.0/16` (DNS support & hostnames enabled) | `envs/prod/terraform.tfvars.example`, `modules/vpc/` |
+| **Availability Zones** | `ap-south-1a`, `ap-south-1b` | `envs/prod/terraform.tfvars.example` |
+| **Public Subnets (2)** | `10.20.1.0/24`, `10.20.2.0/24` (`map_public_ip_on_launch = false`) | `envs/prod/terraform.tfvars.example`, `modules/vpc/` |
+| **Private Subnets (2)** | `10.20.10.0/24`, `10.20.20.0/24` | `envs/prod/terraform.tfvars.example`, `modules/vpc/` |
+| **Internet Gateway & NAT** | 1 Internet Gateway + 1 NAT Gateway & Elastic IP (`enable_nat_gateway = true`) | `modules/vpc/` |
+| **Load Balancer** | Public Application Load Balancer (HTTP `:80`; HTTPS `:443` when `certificate_arn` is set) | `modules/alb/` |
+| **Compute (ASG)** | EC2 Auto Scaling Group — Amazon Linux 2023, `t3.small`, `min = 2`, `desired = 2`, `max = 6`, IMDSv2 enforced, 20 GB encrypted `gp3` EBS | `envs/prod/terraform.tfvars.example`, `modules/compute/` |
+| **Application & Health** | Python web app on port `8080`, ALB health check on `/health` (HTTP `200`) | `modules/alb/`, `modules/compute/user_data.sh.tftpl` |
+| **S3 Assets Bucket** | Private, AES256-encrypted, versioned, public access blocked, TLS-only policy (`force_destroy_buckets = false`) | `envs/prod/terraform.tfvars.example`, `modules/s3-assets/` |
+| **Terraform Remote State** | S3 bucket (versioned, AES256-encrypted, TLS-only, `prevent_destroy = true`) + native S3 locking (`use_lockfile = true`) | `backend.tf`, `bootstrap/main.tf`, `envs/prod/backend.hcl.example` |
+| **IAM & Security** | Least-privilege EC2 IAM role (SSM + scoped S3 read + CW Logs write), Flow Logs IAM role, SG chaining (`ALB -> App :8080` only, no SSH port `22`) | `modules/iam/`, `modules/security-groups/`, `modules/vpc/` |
+| **Observability & Alerts** | App logs (`/aws/ec2/<prefix>-webapp`), VPC Flow Logs (`/aws/vpc/<prefix>-flow-logs`), 30-day retention, 3 CloudWatch alarms, dashboard, SNS email topic | `main.tf`, `modules/vpc/`, `modules/monitoring/` |
+
+> **Why Public ALB + Private EC2 Subnets?** Placing the **ALB in public subnets** allows it to accept HTTP/HTTPS requests from internet users via the Internet Gateway. Placing **EC2 instances in private subnets** (`enable_nat_gateway = true`) removes direct public IPs and internet ingress, shrinking the attack surface to only ALB-forwarded traffic on port `8080`. Outbound traffic (OS updates, SSM Session Manager, CloudWatch agent, S3) routes safely through the NAT Gateway.
+
+### Exact Production Deployment Order
+
+1. **Clone the repository:**
+   ```bash
+   git clone https://github.com/venkataguruswamich/terraform-aws-infrastructure.git
+   cd terraform-aws-infrastructure
+   chmod +x scripts/*.sh
+   ```
+2. **Install and verify Terraform and AWS CLI:**
+   ```bash
+   terraform version   # Requires >= 1.10.0
+   aws --version       # AWS CLI v2
+   ```
+3. **Authenticate using an AWS profile** (never hardcode keys):
+   ```bash
+   export AWS_PROFILE="<YOUR_AWS_PROFILE>"
+   aws sso login --profile "${AWS_PROFILE}"   # omit if using an IAM profile/keys
+   ```
+4. **Verify AWS identity:**
+   ```bash
+   aws sts get-caller-identity --profile "${AWS_PROFILE}"
+   ```
+5. **Run local validation and security scans:**
+   ```bash
+   ./scripts/validate.sh
+   ./scripts/security-scan.sh
+   ```
+6. **Bootstrap the remote state S3 bucket** (once per AWS account):
+   ```bash
+   ./scripts/bootstrap-state.sh <YOUR_UNIQUE_TFSTATE_BUCKET> ap-south-1
+   ```
+7. **Configure `envs/prod/backend.hcl`:**
+   ```bash
+   cp envs/prod/backend.hcl.example envs/prod/backend.hcl
+   # Update: bucket = "<YOUR_UNIQUE_TFSTATE_BUCKET>"
+   # Keep:   key = "prod/terraform.tfstate", region = "ap-south-1", encrypt = true, use_lockfile = true
+   ```
+8. **Initialize Terraform with the production backend:**
+   ```bash
+   terraform init -reconfigure -backend-config=envs/prod/backend.hcl
+   ```
+9. **Create `envs/prod/terraform.tfvars` from the example:**
+   ```bash
+   cp envs/prod/terraform.tfvars.example envs/prod/terraform.tfvars
+   ```
+10. **Configure production variables** inside `envs/prod/terraform.tfvars`:
+    - Set `alarm_email = "<YOUR_ALERT_EMAIL>"` for SNS notifications.
+    - Keep `enable_nat_gateway = true`, `instance_type = "t3.small"`, `min_size = 2`, `desired_capacity = 2`, `max_size = 6`, and `force_destroy_buckets = false`.
+    - Leave `certificate_arn = ""` for an initial HTTP-only test, or provide a validated ACM certificate ARN in `ap-south-1` to enable HTTPS.
+11. **Run formatting and validation checks:**
+    ```bash
+    terraform fmt -check -recursive
+    terraform validate
+    ```
+12. **Generate and inspect the production plan:**
+    ```bash
+    terraform plan -var-file=envs/prod/terraform.tfvars -out=tfplan-prod
+    ```
+13. **Apply only after reviewing and approving the plan:**
+    ```bash
+    terraform apply tfplan-prod
+    rm -f tfplan-prod
+    ```
+    *(Alternatively, `./scripts/provision.sh prod` runs Steps 8, 11, 12, prompts `yes/no`, applies, and prints outputs.)*
+14. **Verify the deployed AWS resources and application** using the checks below.
+
+### Application Verification (`prod`)
+
+Retrieve the live ALB DNS name and URL from Terraform outputs:
+```bash
+ALB_DNS_NAME=$(terraform output -raw alb_dns_name)
+APP_URL=$(terraform output -raw app_url)
+echo "ALB DNS: ${ALB_DNS_NAME}"
+echo "App URL: ${APP_URL}"
+```
+
+Check both application endpoints:
+```bash
+curl -i "http://${ALB_DNS_NAME}/health"
+curl -i "http://${ALB_DNS_NAME}/info"
+```
+- **Expected `/health` response:** HTTP `200 OK` with JSON body `{"status": "UP", "service": "terraform-web-app"}`.
+- **Expected `/info` response:** HTTP `200 OK` with JSON containing `service`, `environment` (`"prod"`), `hostname`, and UTC `timestamp`.
+
+Verify Auto Scaling instances and ALB target health using AWS CLI:
+```bash
+ASG_NAME=$(terraform output -raw asg_name)
+
+# Check ASG instance lifecycle & health state
+aws autoscaling describe-auto-scaling-groups \
+  --auto-scaling-group-names "${ASG_NAME}" \
+  --region ap-south-1 \
+  --profile "${AWS_PROFILE}" \
+  --query 'AutoScalingGroups[0].Instances[*].[InstanceId,AvailabilityZone,LifecycleState,HealthStatus]' \
+  --output table
+
+# Retrieve Target Group ARN and verify targets are 'healthy'
+TG_ARN=$(aws elbv2 describe-target-groups \
+  --names "tf-multitier-prod-tg" \
+  --region ap-south-1 \
+  --profile "${AWS_PROFILE}" \
+  --query 'TargetGroups[0].TargetGroupArn' \
+  --output text)
+
+aws elbv2 describe-target-health \
+  --target-group-arn "${TG_ARN}" \
+  --region ap-south-1 \
+  --profile "${AWS_PROFILE}" \
+  --query 'TargetHealthDescriptions[*].[Target.Id,Target.Port,TargetHealth.State]' \
+  --output table
+```
+
+### Monitoring & Notification Verification (`prod`)
+
+- **CloudWatch Dashboard:** Retrieve the name with `terraform output -raw cloudwatch_dashboard_name` (default: `tf-multitier-prod-overview`) and open **AWS Console → CloudWatch → Dashboards** in `ap-south-1`. It displays ALB request count & target 5XX errors, healthy vs. unhealthy hosts, and ASG average CPU utilization.
+- **Application Logs:** Retrieve the log group with `terraform output -raw app_log_group_name` (`/aws/ec2/tf-multitier-prod-webapp`). Tail recent events via:
+  ```bash
+  aws logs describe-log-streams \
+    --log-group-name "$(terraform output -raw app_log_group_name)" \
+    --region ap-south-1 \
+    --profile "${AWS_PROFILE}"
+  ```
+- **VPC Flow Logs:** Stored in `/aws/vpc/tf-multitier-prod-flow-logs` (30-day retention, `traffic_type = "ALL"`). Inspect them in **CloudWatch → Log groups** or via `aws logs tail /aws/vpc/tf-multitier-prod-flow-logs --region ap-south-1 --profile "${AWS_PROFILE}"`.
+- **CloudWatch Alarms (3):**
+  1. `<prefix>-alb-5xx-high` — Triggers when ALB `HTTPCode_ELB_5XX_Count` is `>= 5` for 2 consecutive 60-second periods.
+  2. `<prefix>-unhealthy-targets` — Triggers when `UnHealthyHostCount` is `>= 1` for 2 consecutive 60-second periods.
+  3. `<prefix>-asg-high-cpu` — Triggers when ASG average `CPUUtilization` exceeds `80%` for 5 consecutive 60-second periods.
+- **SNS Email Notifications:** When `alarm_email` is set, Terraform creates an SNS topic (`<prefix>-alerts`) and an email subscription. **Email delivery will not work until the recipient opens the AWS confirmation email and clicks "Confirm subscription".** Verify status (`Confirmed` vs. `PendingConfirmation`) in **SNS → Topics → Subscriptions**.
+
+### HTTP Initial Testing & HTTPS / Custom Domain Configuration
+
+- **Initial Deployment (HTTP-only):** When `certificate_arn = ""`, the ALB listens on port `80` using the AWS-generated DNS name (`<prefix>-alb-*.ap-south-1.elb.amazonaws.com`). **HTTP-only deployment is intended strictly for initial testing and must not be treated as a secure production website.**
+- **Enabling HTTPS Later (ACM + Custom Domain):**
+  1. Register or configure a custom domain name.
+  2. Request a public TLS certificate in **AWS Certificate Manager (ACM)** in region **`ap-south-1`** (must match the ALB region).
+  3. Complete domain ownership validation (DNS validation recommended).
+  4. Point your domain DNS record (e.g., Route 53 Alias or CNAME) to the ALB DNS name (`terraform output -raw alb_dns_name`).
+  5. Set `certificate_arn = "arn:aws:acm:ap-south-1:<ACCOUNT_ID>:certificate/<CERT_ID>"` in `envs/prod/terraform.tfvars`.
+  6. Run `terraform plan -var-file=envs/prod/terraform.tfvars -out=tfplan-prod` and review changes (adds port `443` HTTPS listener with `ELBSecurityPolicy-TLS13-1-2-2021-06`, opens port `443` on ALB SG, and changes HTTP `:80` to a `301` redirect to HTTPS).
+  7. Run `terraform apply tfplan-prod`.
+  8. Verify HTTPS and HTTP-to-HTTPS redirection with `curl -I http://<your-domain>/health` (expect `301`) and `curl -i https://<your-domain>/health` (expect `200`).
+
+### Complete Production Cleanup
+
+> **Important:**
+> - **Root vs. Bootstrap State:** Production infrastructure is managed by the root Terraform configuration. The S3 state bucket created by `bootstrap/main.tf` is **separate** and has `prevent_destroy = true`. Running root `terraform destroy` **does not** delete the bootstrap state bucket.
+> - **Retain the State Bucket:** Keep the bootstrap S3 state bucket so future Terraform deployments, plans, and audits continue working.
+> - **Do not manually delete AWS resources in the console** — manual deletions cause state drift and break clean teardown. Always inspect `terraform state` and the destroy plan output.
+
+1. **Destroy the production environment:**
+   ```bash
+   export AWS_PROFILE="<YOUR_AWS_PROFILE>"
+   terraform init -reconfigure -backend-config=envs/prod/backend.hcl
+   terraform state list
+   ./scripts/destroy.sh prod
+   # Type 'prod' when prompted after reviewing the destroy plan.
+   ```
+   *(If `force_destroy_buckets = false` and objects exist inside the S3 assets bucket, empty or archive those objects first before re-running `terraform destroy`.)*
+2. **Verify production resources are removed:**
+   ```bash
+   # Check VPCs, ALBs, ASGs, NAT Gateways, EC2 instances, SGs, and assets bucket
+   aws ec2 describe-vpcs --region ap-south-1 --profile "${AWS_PROFILE}" \
+     --filters "Name=tag:Environment,Values=prod" "Name=tag:Project,Values=tf-multitier"
+   aws elbv2 describe-load-balancers --region ap-south-1 --profile "${AWS_PROFILE}" \
+     --query 'LoadBalancers[?starts_with(LoadBalancerName, `tf-multitier-prod`)].LoadBalancerName'
+   aws autoscaling describe-auto-scaling-groups --region ap-south-1 --profile "${AWS_PROFILE}" \
+     --query 'AutoScalingGroups[?AutoScalingGroupName==`tf-multitier-prod-asg`].AutoScalingGroupName'
+   aws ec2 describe-nat-gateways --region ap-south-1 --profile "${AWS_PROFILE}" \
+     --filter "Name=tag:Environment,Values=prod" "Name=state,Values=available,pending"
+   aws ec2 describe-instances --region ap-south-1 --profile "${AWS_PROFILE}" \
+     --filters "Name=tag:Environment,Values=prod" "Name=instance-state-name,Values=pending,running,stopping,stopped"
+   aws ec2 describe-security-groups --region ap-south-1 --profile "${AWS_PROFILE}" \
+     --filters "Name=tag:Environment,Values=prod" "Name=tag:Project,Values=tf-multitier"
+   aws s3api list-buckets --profile "${AWS_PROFILE}" \
+     --query 'Buckets[?starts_with(Name, `tf-multitier-prod-assets`)].Name'
+   ```
+3. **Optional — Deleting the Bootstrap S3 State Bucket (Only After Root Destroy):**
+   - **Never delete the remote state bucket while any environment is still deployed or using it.**
+   - Only after confirming all environments are destroyed and backing up any needed state history:
+     1. Temporarily change `prevent_destroy = true` to `false` in `bootstrap/main.tf` (locally, without committing if you want to keep protection).
+     2. Empty all object versions and delete markers from `<YOUR_UNIQUE_TFSTATE_BUCKET>`.
+     3. Run `terraform destroy -var="state_bucket_name=<YOUR_UNIQUE_TFSTATE_BUCKET>" -var="aws_region=ap-south-1"` inside `bootstrap/`.
 
 ---
 
@@ -235,50 +445,51 @@ aws ssm start-session --target "${INSTANCE_ID}" --region ap-south-1
 
 ## 7. Free Tier Compatibility & Cost Breakdown (AWS, Azure & GCP)
 
-**Can a single Free Tier account run this architecture?** **Yes** on AWS, Azure, and GCP — core compute, storage, networking, and basic monitoring are Free Tier eligible, while managed Layer-7 load balancers and NAT Gateways incur small hourly charges.
+> **Important Cost Notice:** **The complete AWS production architecture (`envs/prod/`) is NOT free.** Even on accounts eligible for AWS Free Tier, multiple resources in this project incur hourly, storage, request, or data-transfer charges. Deploy cloud resources only when required and run `terraform destroy` immediately after lab testing.
 
 ### 7.1 AWS (`ap-south-1` — Exact Resource Inventory from `envs/dev/` & `envs/prod/`)
 
-| Module / Resource | `envs/dev` (lab defaults) | `envs/prod` (HA defaults) | Free Tier Status |
+| Module / Resource | `envs/dev` (lab defaults) | `envs/prod` (HA defaults) | Billing / Free Tier Notes |
 | --- | --- | --- | --- |
-| **EC2 Compute** (`modules/compute/`) | `1 × t3.micro` (`min=1, desired=1, max=2`) | `2 × t3.small` (`min=2, desired=2, max=6`) | `t3.micro`/`t2.micro`: **Free Tier eligible** (750 hrs/mo); `t3.small`: billed |
-| **EBS Root Volume** (`modules/compute/`) | `1 × 20 GB gp3` encrypted | `2 × 20 GB gp3` encrypted | **Free Tier eligible** (up to 30 GB/mo total) |
-| **Application Load Balancer** (`modules/alb/`) | `1 × ALB` (HTTP `:80`, optional HTTPS `:443`) | `1 × ALB` (optional ACM TLS redirect) | **Not in Free Tier** (~**$0.025/hr**, ~$18/mo) |
-| **NAT Gateway + EIP** (`modules/vpc/`) | **Disabled** (`enable_nat_gateway = false`) | `1 × NAT Gateway + 1 × EIP` (`true`) | **Not in Free Tier** (~**$0.045/hr**, ~$32/mo + data) |
-| **VPC, Subnets, IGW, Route Tables, SGs** | `1 VPC`, `2 public` + `2 private` subnets, `1 IGW`, `2 SGs` | Same topology (`10.20.0.0/16`) | **Free** |
-| **S3 Buckets** (`modules/s3-assets/`, `bootstrap/`) | `1` assets bucket + `1` state bucket | `1` assets bucket + `1` state bucket | **Free Tier eligible** (5 GB standard storage) |
-| **IAM Roles & SSM Session Manager** (`modules/iam/`) | `1` EC2 role + `1` Flow Logs role | Same | **Free** |
-| **CloudWatch** (`main.tf`, `vpc/`, `monitoring/`) | `2` log groups (7-day), `3` alarms, `1` dashboard, `0` SNS | `2` log groups (30-day), `3` alarms, `1` dashboard, `1` SNS | **Free Tier eligible** (5 GB logs, 10 alarms, 3 dashboards) |
+| **EC2 Compute** (`modules/compute/`) | `1 × t3.micro` (`min=1, desired=1, max=2`) | `2 × t3.small` (`min=2, desired=2, max=6`) | `t3.small` is **billed**; `t3.micro`/`t2.micro` may qualify for Free Tier allowances depending on account eligibility and region |
+| **EBS Root Volume** (`modules/compute/`) | `1 × 20 GB gp3` encrypted | `2 × 20 GB gp3` encrypted | **Billed** beyond applicable Free Tier EBS allowance |
+| **Application Load Balancer** (`modules/alb/`) | `1 × ALB` (HTTP `:80`, optional HTTPS `:443`) | `1 × ALB` (optional ACM TLS redirect) | **Billed** (hourly + LCU usage; not covered as unlimited Free Tier) |
+| **NAT Gateway + EIP** (`modules/vpc/`) | **Disabled** (`enable_nat_gateway = false`) | `1 × NAT Gateway + 1 × EIP` (`true`) | **Billed** (hourly + per-GB data processing) |
+| **VPC, Subnets, IGW, Route Tables, SGs** | `1 VPC`, `2 public` + `2 private` subnets, `1 IGW`, `2 SGs` | Same topology (`10.20.0.0/16`) | No hourly fee for base VPC/subnet/IGW/SG objects; **data transfer charges may still apply** |
+| **S3 Buckets** (`modules/s3-assets/`, `bootstrap/`) | `1` assets bucket + `1` state bucket | `1` assets bucket + `1` state bucket | **Billed** for storage and requests beyond applicable Free Tier allowances |
+| **IAM Roles & SSM Session Manager** (`modules/iam/`) | `1` EC2 role + `1` Flow Logs role | Same | No charge for IAM roles or standard SSM Session Manager |
+| **CloudWatch & SNS** (`main.tf`, `vpc/`, `monitoring/`) | `2` log groups (7-day), `3` alarms, `1` dashboard, `0` SNS | `2` log groups (30-day), `3` alarms, `1` dashboard, `1` SNS | **Billed** for log ingestion/storage, custom metrics, alarms, and SNS notifications beyond applicable allowances |
 
-- **Keep AWS lab cost near $0.00:** Keep `enable_nat_gateway = false` in `dev`, run a single `t3.micro`, and run `./scripts/destroy.sh dev` right after testing (**< $0.10** for a 2-hour session).
+- **Chargeable Production Resources to Watch:** Application Load Balancer, NAT Gateway + data processing, `t3.small` EC2 instances, EBS storage, CloudWatch logs/metrics/alarms beyond allowances, data transfer, and S3 storage/requests.
+- **Cost Control Recommendation:** Deploy only when needed, verify your exact regional pricing in the AWS Pricing Calculator before running `terraform apply`, keep `enable_nat_gateway = false` in `dev` for learning, and destroy chargeable resources immediately after lab testing with `./scripts/destroy.sh <env>`.
 
 ### 7.2 Azure (Equivalent Architecture Cost & Free Tier)
 
-| Component | `dev` Equivalent | Free Tier Status | Estimated Cost (24/7) |
-| --- | --- | --- | --- |
-| **VM / VMSS** | `1 × B1s` (Linux) | **Free Tier eligible** (750 hrs/mo for 12 mo) | **$0/mo** (Free Tier) |
-| **OS Disk** | `1 × 30 GB Standard SSD` | **Free Tier eligible** (2 × 64 GB P6 disks) | **$0/mo** (Free Tier) |
-| **Azure Application Gateway (L7)** | `1 × Basic/Standard_v2` | **Not in Free Tier** | ~$0.025–$0.25/hr (use Basic Load Balancer for free lab) |
-| **NAT Gateway** | Disabled in `dev` | **Not in Free Tier** (~$0.045/hr + data) | **$0/mo** (when disabled) |
-| **VNet, Subnets, NSG, Managed Identity** | `1 VNet`, `2+2` subnets | **Always Free** | **$0/mo** |
-| **Blob Storage** (assets + TF state) | `2` private containers | **Free Tier eligible** (5 GB LRS) | **< $0.50/mo** |
-| **Azure Monitor / Log Analytics** | Basic logs & alerts | **Free Tier eligible** (5 GB ingestion/mo) | **$0/mo** |
+| Component | `dev` Equivalent | Free Tier / Billing Notes |
+| --- | --- | --- |
+| **VM / VMSS** | `1 × B1s` (Linux) | May qualify for limited Free Tier hours; larger SKUs are billed |
+| **OS Disk** | `1 × 30 GB Standard SSD` | Billed beyond applicable Free Tier disk allowances |
+| **Azure Application Gateway (L7)** | `1 × Basic/Standard_v2` | **Billed** (hourly + capacity units; not Free Tier) |
+| **NAT Gateway** | Disabled in `dev` | **Billed** when enabled (hourly + data processing) |
+| **VNet, Subnets, NSG, Managed Identity** | `1 VNet`, `2+2` subnets | No base hourly fee; data transfer may apply |
+| **Blob Storage** (assets + TF state) | `2` private containers | Billed for storage and requests beyond applicable allowances |
+| **Azure Monitor / Log Analytics** | Basic logs & alerts | Billed beyond applicable ingestion/retention allowances |
 
-- **Keep Azure lab cost near $0.00:** Use the **$200 new-account credit**, disable NAT in `dev`, and run `terraform destroy` immediately after testing.
+- **Cost Control Recommendation:** Check current Azure regional pricing, keep NAT disabled in `dev`, and run `terraform destroy` immediately after testing.
 
 ### 7.3 GCP (Equivalent Architecture Cost & Free Tier)
 
-| Component | `dev` Equivalent | Free Tier Status | Estimated Cost (24/7) |
-| --- | --- | --- | --- |
-| **Compute Engine / MIG** | `1 × e2-micro` (`us-central1`/`us-east1`/`us-west1`) | **Always Free** (1 `e2-micro` instance/mo) | **$0/mo** (eligible regions) |
-| **Boot Disk** | `1 × 20 GB Standard PD` | **Always Free** (up to 30 GB/mo) | **$0/mo** |
-| **External Application Load Balancer** | `1 × Global Forwarding Rule` | **Not in Free Tier** (~$0.025/hr) | ~$18/mo + data |
-| **Cloud NAT** | Disabled in `dev` | **Not in Free Tier** (~$0.044/hr + data) | **$0/mo** (when disabled) |
-| **VPC, Subnets, Firewall Rules, IAM, IAP** | `1 VPC`, `2+2` subnets | **Always Free** | **$0/mo** |
-| **Cloud Storage (GCS)** (assets + TF state) | `2` private buckets | **Always Free** (5 GB regional US) | **$0/mo** |
-| **Cloud Monitoring & Logging** | Basic logs & alerts | **Always Free** (50 GB logs/mo) | **$0/mo** |
+| Component | `dev` Equivalent | Free Tier / Billing Notes |
+| --- | --- | --- |
+| **Compute Engine / MIG** | `1 × e2-micro` (eligible US regions) | May qualify for limited Always Free allowance in eligible regions; other regions/SKUs are billed |
+| **Boot Disk** | `1 × 20 GB Standard PD` | Billed beyond applicable Free Tier allowances |
+| **External Application Load Balancer** | `1 × Global Forwarding Rule` | **Billed** (forwarding rule + data processing; not Free Tier) |
+| **Cloud NAT** | Disabled in `dev` | **Billed** when enabled (hourly + data processing) |
+| **VPC, Subnets, Firewall Rules, IAM, IAP** | `1 VPC`, `2+2` subnets | No base hourly fee; egress/data transfer may apply |
+| **Cloud Storage (GCS)** (assets + TF state) | `2` private buckets | Billed for storage and operations beyond applicable allowances |
+| **Cloud Monitoring & Logging** | Basic logs & alerts | Billed beyond applicable monthly ingestion allowances |
 
-- **Keep GCP lab cost near $0.00:** Use the **$300 new-account credit**, disable Cloud NAT in `dev`, deploy `e2-micro` in a Free Tier US region, and run `terraform destroy` immediately after testing (**< $0.10** for a 2-hour session).
+- **Cost Control Recommendation:** Check current GCP regional pricing, disable Cloud NAT in `dev`, and run `terraform destroy` immediately after testing.
 
 ---
 
