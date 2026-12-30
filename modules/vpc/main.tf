@@ -107,6 +107,7 @@ resource "aws_vpc_endpoint" "s3" {
 }
 
 # VPC Flow Logs for network visibility & security auditing
+#checkov:skip=CKV_AWS_338:Retention is configurable via var.flow_logs_retention_days (7 days dev, 30 days prod) to control CloudWatch storage cost
 resource "aws_cloudwatch_log_group" "flow_logs" {
   name              = "/aws/vpc/${var.name_prefix}-flow-logs"
   retention_in_days = var.flow_logs_retention_days

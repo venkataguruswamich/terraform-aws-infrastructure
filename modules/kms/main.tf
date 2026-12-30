@@ -1,6 +1,9 @@
 data "aws_caller_identity" "current" {}
 data "aws_region" "current" {}
 
+#checkov:skip=CKV_AWS_109:KMS key policies apply solely to this key; AWS requires resources = "*" inside key policies
+#checkov:skip=CKV_AWS_111:KMS key policies apply solely to this key; AWS requires resources = "*" inside key policies
+#checkov:skip=CKV_AWS_356:KMS key policies apply solely to this key; AWS requires resources = "*" inside key policies
 data "aws_iam_policy_document" "kms" {
   statement {
     sid       = "EnableAccountRootManagement"

@@ -1,3 +1,4 @@
+#checkov:skip=CKV_AWS_26:Uses rotating KMS CMK when enable_kms_cmk = true (prod); omitted in dev to avoid ~$1/mo KMS key cost
 resource "aws_sns_topic" "alerts" {
   count             = var.alarm_email != "" ? 1 : 0
   name              = "${var.name_prefix}-alerts"

@@ -1,3 +1,4 @@
+#checkov:skip=CKV_AWS_19:Encryption is always enabled via aws_s3_bucket_server_side_encryption_configuration.this (SSE-KMS in prod, AES256 in dev)
 resource "aws_s3_bucket" "this" {
   bucket        = var.bucket_name
   force_destroy = var.force_destroy

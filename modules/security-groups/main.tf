@@ -1,3 +1,4 @@
+#checkov:skip=CKV2_AWS_5:Attached cross-module to aws_lb.this in modules/alb
 resource "aws_security_group" "alb" {
   name        = "${var.name_prefix}-alb-sg"
   description = "Least-privilege ingress for the public Application Load Balancer"
@@ -6,6 +7,7 @@ resource "aws_security_group" "alb" {
   tags = merge(var.tags, { Name = "${var.name_prefix}-alb-sg" })
 }
 
+#checkov:skip=CKV_AWS_260:Port 80 is required for HTTP->HTTPS 301 redirect and initial HTTP testing; restrict via allowed_ingress_cidrs
 resource "aws_vpc_security_group_ingress_rule" "alb_http" {
   for_each          = toset(var.allowed_ingress_cidrs)
   security_group_id = aws_security_group.alb.id
@@ -35,6 +37,7 @@ resource "aws_vpc_security_group_egress_rule" "alb_to_app" {
   ip_protocol                  = "tcp"
 }
 
+#checkov:skip=CKV2_AWS_5:Attached cross-module to aws_launch_template.app network_interfaces in modules/compute
 resource "aws_security_group" "app" {
   name        = "${var.name_prefix}-app-sg"
   description = "Least-privilege security group for app EC2 instances (no public SSH; use SSM)"

@@ -10,6 +10,7 @@ locals {
   kms_key_arn = var.enable_kms_cmk ? module.kms[0].key_arn : ""
 }
 
+#checkov:skip=CKV_AWS_338:Retention is configurable via var.log_retention_days (7 days dev, 30 days prod) to control CloudWatch storage cost
 resource "aws_cloudwatch_log_group" "app" {
   name              = "/aws/ec2/${local.name_prefix}-webapp"
   retention_in_days = var.log_retention_days

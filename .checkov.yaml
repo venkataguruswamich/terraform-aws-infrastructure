@@ -3,12 +3,33 @@ framework:
 compact: true
 quiet: false
 skip-check:
-  # Optional ACM cert in learning labs
+  # Optional ACM cert in initial labs; HTTPS + 301 redirect activate when certificate_arn is set
   - CKV_AWS_2
   - CKV_AWS_103
-  # S3 access logging & KMS CMK skipped to keep beginner lab costs minimal
-  - CKV_AWS_18
-  - CKV_AWS_144
+  - CKV2_AWS_20
+  # Port 80 ingress required for initial HTTP testing and HTTP->HTTPS 301 redirect
+  - CKV_AWS_260
+  # TLS terminates at ALB; internal VPC-only traffic forwards to EC2 :8080 via SG chaining
+  - CKV_AWS_378
+  # ALB deletion protection disabled so automated destroy.sh teardown works cleanly in labs
+  - CKV_AWS_150
+  # Optional KMS CMK (enable_kms_cmk = false in dev to save ~$1/mo; true in prod)
+  - CKV_AWS_19
+  - CKV_AWS_26
   - CKV_AWS_145
   - CKV_AWS_158
+  # AWS KMS key policies apply solely to that key and require resources = "*"
+  - CKV_AWS_109
+  - CKV_AWS_111
+  - CKV_AWS_356
+  # S3 access logging, cross-region replication & event notifications omitted for lab cost control
+  - CKV_AWS_18
+  - CKV_AWS_144
   - CKV2_AWS_62
+  # Log retention is configurable via log_retention_days (7 days dev, 30 days prod)
+  - CKV_AWS_338
+  # Optional WAFv2 (enable_waf = false by default to avoid hourly WAF & Firehose log charges)
+  - CKV2_AWS_31
+  - CKV2_AWS_76
+  # Security groups are attached cross-module (modules/alb & modules/compute Launch Template)
+  - CKV2_AWS_5

@@ -36,6 +36,14 @@ resource "aws_s3_bucket_server_side_encryption_configuration" "access_logs" {
   }
 }
 
+resource "aws_s3_bucket_versioning" "access_logs" {
+  count  = var.enable_alb_access_logs ? 1 : 0
+  bucket = aws_s3_bucket.access_logs[0].id
+  versioning_configuration {
+    status = "Enabled"
+  }
+}
+
 resource "aws_s3_bucket_lifecycle_configuration" "access_logs" {
   count  = var.enable_alb_access_logs ? 1 : 0
   bucket = aws_s3_bucket.access_logs[0].id
@@ -45,6 +53,9 @@ resource "aws_s3_bucket_lifecycle_configuration" "access_logs" {
     filter {}
     expiration {
       days = 30
+    }
+    abort_incomplete_multipart_upload {
+      days_after_initiation = 7
     }
   }
 }
@@ -91,6 +102,9 @@ resource "aws_s3_bucket_policy" "access_logs" {
   policy = data.aws_iam_policy_document.alb_logs[0].json
 }
 
+#checkov:skip=CKV_AWS_150:Deletion protection intentionally disabled so automated destroy.sh teardown works cleanly in labs
+#checkov:skip=CKV2_AWS_20:HTTP->HTTPS 301 redirect activates automatically when certificate_arn is provided
+#checkov:skip=CKV2_AWS_76:Optional WAFv2 Web ACL is feature-flagged via enable_waf to avoid hourly WAF fees in dev
 resource "aws_lb" "this" {
   name                       = substr("${var.name_prefix}-alb", 0, 32)
   internal                   = false
@@ -113,6 +127,7 @@ resource "aws_lb" "this" {
   tags = merge(var.tags, { Name = "${var.name_prefix}-alb" })
 }
 
+#checkov:skip=CKV_AWS_378:TLS terminates at ALB; internal VPC-only traffic forwards to EC2 on port 8080 via SG chaining
 resource "aws_lb_target_group" "app" {
   name     = substr("${var.name_prefix}-tg", 0, 32)
   port     = var.app_port
@@ -174,6 +189,7 @@ resource "aws_lb_listener" "https" {
   }
 }
 
+#checkov:skip=CKV2_AWS_31:Optional WAFv2 logging omitted to avoid extra Firehose/CloudWatch log costs in labs
 resource "aws_wafv2_web_acl" "alb" {
   count       = var.enable_waf ? 1 : 0
   name        = substr("${var.name_prefix}-alb-waf", 0, 64)
