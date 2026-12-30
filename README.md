@@ -126,8 +126,7 @@ terraform-aws-infrastructure/
 Click any stage below to expand its exact commands, flags, and verification notes. All commands match `scripts/` and `envs/`.
 
 <details open>
-<summary><strong>▶ Stage 1: Local Testing (Zero AWS Account Needed)</strong></summary>
-<br>
+<summary><b>🚀 Stage 1: Local Testing (Zero AWS Account Needed)</b></summary>
 
 ```bash
 git clone https://github.com/venkataguruswamich/terraform-aws-infrastructure.git
@@ -153,8 +152,7 @@ docker compose down
 </details>
 
 <details>
-<summary><strong>▶ Stage 2: AWS Prerequisites & Authentication</strong></summary>
-<br>
+<summary><b>🔐 Stage 2: AWS Prerequisites & Authentication</b></summary>
 
 Authenticate with short-lived credentials (AWS SSO, IAM role, or temporary env vars — **never commit keys**). See [Section 6](#6-how-to-generate-credentials--keys-aws-azure--gcp) for full key generation steps across AWS, Azure, and GCP.
 
@@ -166,8 +164,7 @@ aws sts get-caller-identity
 </details>
 
 <details>
-<summary><strong>▶ Stage 3: Remote State Bootstrap (One-Time Setup)</strong></summary>
-<br>
+<summary><b>🪣 Stage 3: Remote State Bootstrap (One-Time Setup)</b></summary>
 
 Creates the versioned, AES256-encrypted, TLS-only S3 bucket (`prevent_destroy = true`) for Terraform remote state and native lockfiles (`use_lockfile = true`):
 
@@ -179,8 +176,7 @@ Creates the versioned, AES256-encrypted, TLS-only S3 bucket (`prevent_destroy = 
 </details>
 
 <details>
-<summary><strong>▶ Stage 4: Dev Environment Configuration & Provisioning</strong></summary>
-<br>
+<summary><b>⚙️ Stage 4: Dev Environment Configuration & Provisioning</b></summary>
 
 ```bash
 cp envs/dev/backend.hcl.example envs/dev/backend.hcl
@@ -197,8 +193,7 @@ cp envs/dev/terraform.tfvars.example envs/dev/terraform.tfvars
 </details>
 
 <details>
-<summary><strong>▶ Stage 5: Verification & Cleanup (Dev)</strong></summary>
-<br>
+<summary><b>✅ Stage 5: Verification & Cleanup (Dev)</b></summary>
 
 ```bash
 # 1. Test live ALB endpoints
@@ -252,8 +247,7 @@ The production environment deploys a resilient, multi-AZ architecture using the 
 ### Exact Production Deployment Order (Click Any Step to Expand)
 
 <details open>
-<summary><strong>▶ Step 1: Clone Repository & Prepare Scripts</strong></summary>
-<br>
+<summary><b>🚀 Step 1: Clone Repository & Prepare Scripts</b></summary>
 
 ```bash
 git clone https://github.com/venkataguruswamich/terraform-aws-infrastructure.git
@@ -264,8 +258,7 @@ chmod +x scripts/*.sh
 </details>
 
 <details>
-<summary><strong>▶ Step 2: Install & Verify Terraform and AWS CLI</strong></summary>
-<br>
+<summary><b>🛠️ Step 2: Install & Verify Terraform and AWS CLI</b></summary>
 
 ```bash
 terraform version   # Requires >= 1.10.0
@@ -275,8 +268,7 @@ aws --version       # AWS CLI v2
 </details>
 
 <details>
-<summary><strong>▶ Step 3: Authenticate Using an AWS Profile</strong></summary>
-<br>
+<summary><b>🔐 Step 3: Authenticate Using an AWS Profile</b></summary>
 
 Never hardcode AWS keys inside Terraform files or commit credentials:
 
@@ -288,8 +280,7 @@ aws sso login --profile "${AWS_PROFILE}"   # omit if using an IAM profile/keys
 </details>
 
 <details>
-<summary><strong>▶ Step 4: Verify AWS Identity</strong></summary>
-<br>
+<summary><b>🪪 Step 4: Verify AWS Identity</b></summary>
 
 ```bash
 aws sts get-caller-identity --profile "${AWS_PROFILE}"
@@ -300,8 +291,7 @@ Confirm the returned account and role match your target production account befor
 </details>
 
 <details>
-<summary><strong>▶ Step 5: Run Local Validation & Security Scans</strong></summary>
-<br>
+<summary><b>🛡️ Step 5: Run Local Validation & Security Scans</b></summary>
 
 ```bash
 ./scripts/validate.sh
@@ -311,8 +301,7 @@ Confirm the returned account and role match your target production account befor
 </details>
 
 <details>
-<summary><strong>▶ Step 6: Bootstrap the S3 Remote State Bucket (One-Time)</strong></summary>
-<br>
+<summary><b>🪣 Step 6: Bootstrap the S3 Remote State Bucket (One-Time)</b></summary>
 
 ```bash
 ./scripts/bootstrap-state.sh <YOUR_UNIQUE_TFSTATE_BUCKET> ap-south-1
@@ -323,8 +312,7 @@ Creates the versioned, AES256-encrypted, TLS-only state bucket with `prevent_des
 </details>
 
 <details>
-<summary><strong>▶ Step 7: Configure <code>envs/prod/backend.hcl</code></strong></summary>
-<br>
+<summary><b>📝 Step 7: Configure <code>envs/prod/backend.hcl</code></b></summary>
 
 ```bash
 cp envs/prod/backend.hcl.example envs/prod/backend.hcl
@@ -335,8 +323,7 @@ cp envs/prod/backend.hcl.example envs/prod/backend.hcl
 </details>
 
 <details>
-<summary><strong>▶ Step 8: Initialize Terraform with the Production Backend</strong></summary>
-<br>
+<summary><b>🔌 Step 8: Initialize Terraform with the Production Backend</b></summary>
 
 ```bash
 terraform init -reconfigure -backend-config=envs/prod/backend.hcl
@@ -345,8 +332,7 @@ terraform init -reconfigure -backend-config=envs/prod/backend.hcl
 </details>
 
 <details>
-<summary><strong>▶ Step 9: Create <code>envs/prod/terraform.tfvars</code> from Example</strong></summary>
-<br>
+<summary><b>📄 Step 9: Create <code>envs/prod/terraform.tfvars</code> from Example</b></summary>
 
 ```bash
 cp envs/prod/terraform.tfvars.example envs/prod/terraform.tfvars
@@ -355,8 +341,7 @@ cp envs/prod/terraform.tfvars.example envs/prod/terraform.tfvars
 </details>
 
 <details>
-<summary><strong>▶ Step 10: Configure Production Variables</strong></summary>
-<br>
+<summary><b>⚙️ Step 10: Configure Production Variables</b></summary>
 
 Edit `envs/prod/terraform.tfvars`:
 - Set `alarm_email = "<YOUR_ALERT_EMAIL>"` for SNS notifications.
@@ -367,8 +352,7 @@ Edit `envs/prod/terraform.tfvars`:
 </details>
 
 <details>
-<summary><strong>▶ Step 11: Run Formatting & Validation Checks</strong></summary>
-<br>
+<summary><b>🔍 Step 11: Run Formatting & Validation Checks</b></summary>
 
 ```bash
 terraform fmt -check -recursive
@@ -378,8 +362,7 @@ terraform validate
 </details>
 
 <details>
-<summary><strong>▶ Step 12: Generate & Inspect the Production Terraform Plan</strong></summary>
-<br>
+<summary><b>📋 Step 12: Generate & Inspect the Production Terraform Plan</b></summary>
 
 ```bash
 terraform plan -var-file=envs/prod/terraform.tfvars -out=tfplan-prod
@@ -390,8 +373,7 @@ Carefully review every resource to be created, modified, or destroyed before app
 </details>
 
 <details>
-<summary><strong>▶ Step 13: Apply Only After Reviewing & Approving the Plan</strong></summary>
-<br>
+<summary><b>🚢 Step 13: Apply Only After Reviewing & Approving the Plan</b></summary>
 
 ```bash
 terraform apply tfplan-prod
@@ -403,8 +385,7 @@ rm -f tfplan-prod
 </details>
 
 <details>
-<summary><strong>▶ Step 14: Verify Deployed Application, ASG Instances & ALB Target Health</strong></summary>
-<br>
+<summary><b>✅ Step 14: Verify Deployed Application, ASG Instances & ALB Target Health</b></summary>
 
 Retrieve the live ALB DNS name and URL from Terraform outputs:
 ```bash
@@ -453,8 +434,7 @@ aws elbv2 describe-target-health \
 </details>
 
 <details>
-<summary><strong>▶ Monitoring & Notification Verification (CloudWatch & SNS)</strong></summary>
-<br>
+<summary><b>📊 Monitoring & Notification Verification (CloudWatch & SNS)</b></summary>
 
 - **CloudWatch Dashboard:** Retrieve the name with `terraform output -raw cloudwatch_dashboard_name` (default: `tf-multitier-prod-overview`) and open **AWS Console → CloudWatch → Dashboards** in `ap-south-1`. It displays ALB request count & target 5XX errors, healthy vs. unhealthy hosts, and ASG average CPU utilization.
 - **Application Logs:** Retrieve the log group with `terraform output -raw app_log_group_name` (`/aws/ec2/tf-multitier-prod-webapp`). Tail recent events via:
@@ -474,8 +454,7 @@ aws elbv2 describe-target-health \
 </details>
 
 <details>
-<summary><strong>▶ HTTP Initial Testing & HTTPS / Custom Domain Configuration</strong></summary>
-<br>
+<summary><b>🔒 HTTP Initial Testing & HTTPS / Custom Domain Configuration</b></summary>
 
 - **Initial Deployment (HTTP-only):** When `certificate_arn = ""`, the ALB listens on port `80` using the AWS-generated DNS name (`<prefix>-alb-*.ap-south-1.elb.amazonaws.com`). **HTTP-only deployment is intended strictly for initial testing and must not be treated as a secure production website.**
 - **Enabling HTTPS Later (ACM + Custom Domain):**
@@ -491,8 +470,7 @@ aws elbv2 describe-target-health \
 </details>
 
 <details>
-<summary><strong>▶ Complete Production Cleanup (Safe Teardown & State Bucket Retention)</strong></summary>
-<br>
+<summary><b>🧹 Complete Production Cleanup (Safe Teardown & State Bucket Retention)</b></summary>
 
 > **Important:**
 > - **Root vs. Bootstrap State:** Production infrastructure is managed by the root Terraform configuration. The S3 state bucket created by `bootstrap/main.tf` is **separate** and has `prevent_destroy = true`. Running root `terraform destroy` **does not** delete the bootstrap state bucket.
