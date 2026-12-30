@@ -105,7 +105,6 @@ module "monitoring" {
   alb_arn_suffix          = module.alb.alb_arn_suffix
   target_group_arn_suffix = module.alb.target_group_arn_suffix
   asg_name                = module.compute.asg_name
-  log_retention_days      = var.log_retention_days
   alarm_email             = var.alarm_email
   kms_key_arn             = local.kms_key_arn
   tags                    = local.common_tags

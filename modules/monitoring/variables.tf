@@ -23,12 +23,6 @@ variable "asg_name" {
   type        = string
 }
 
-variable "log_retention_days" {
-  description = "CloudWatch Log Group retention in days"
-  type        = number
-  default     = 14
-}
-
 variable "alarm_email" {
   description = "Optional email address to receive CloudWatch alarm notifications via SNS"
   type        = string
