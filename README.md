@@ -2,6 +2,18 @@
 
 A complete, modular, multi-tier **AWS infrastructure** provisioned with **Terraform >= 1.10**, featuring a custom multi-AZ VPC, public/private subnets, Internet Gateway, optional NAT Gateway, Application Load Balancer, Auto Scaling EC2 compute with IMDSv2 and SSM Session Manager, least-privilege IAM & Security Groups, S3 asset bucket, **S3 remote state with native S3 lockfiles (`use_lockfile = true`)**, CloudWatch monitoring/logs/alarms, security scanning configs, and a working Python web application with automated tests and Docker support.
 
+### What Is Infrastructure as Code (IaC) with Terraform?
+**Infrastructure as Code (IaC)** means building and managing cloud resources (servers, networks, load balancers, storage, security rules) by writing **code files** instead of manually clicking buttons in the AWS Console. **Terraform** reads those files, previews every change (`terraform plan`), creates resources automatically in the right order (`terraform apply`), and tears everything down cleanly (`terraform destroy`) — giving you **consistent**, **version-controlled**, and **cost-friendly** environments.
+
+### What This Project Is About (In Short)
+- **Networking & Security:** Multi-AZ VPC, public/private subnets, Internet Gateway, optional NAT Gateway, **free S3 VPC Gateway Endpoint**, and strict Security Groups (**no SSH port `22`** — only `ALB → EC2 :8080`).
+- **Compute & Load Balancing:** Hardened public **Application Load Balancer** (optional access logs, HTTPS redirect & WAFv2) forwarding to an **Auto Scaling Group** of EC2 instances with **IMDSv2** and **SSM Session Manager**.
+- **Storage & Encryption:** Private, versioned, encrypted **S3 buckets** plus an optional rotating **KMS Customer-Managed Key** (`enable_kms_cmk`).
+- **State, Monitoring & CI/CD:** Encrypted **S3 remote state with native lockfiles (`use_lockfile = true`)**, CloudWatch logs/alarms/dashboard + SNS alerts, and **GitHub Actions** running `fmt`, `validate`, `TFLint`, `Gitleaks`, `Checkov`, and `Trivy` on every PR.
+- **App & FinOps Design:** Includes the **OmniCloud FinOps** Python web app (Docker-ready, with `/health` and `/info`) and feature flags that keep `dev` low-cost while enabling full high availability in `prod`.
+
+> **In one sentence:** *A modular, production-ready AWS multi-tier infrastructure built with Terraform `>= 1.10`, native S3 state locking, zero-SSH SSM access, automated DevSecOps CI/CD gates, and cost-controlled `dev`/`prod` environments.*
+
 ---
 
 ## 1. Project Introduction & Business Use Case
