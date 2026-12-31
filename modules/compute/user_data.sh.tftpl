@@ -2,11 +2,33 @@
 set -euo pipefail
 
 dnf update -y
-dnf install -y python3 amazon-cloudwatch-agent
+dnf install -y python3 python3-pip tar gzip amazon-cloudwatch-agent awscli
 
-mkdir -p /opt/webapp /var/log/webapp
+mkdir -p /opt/webapp /var/log/webapp /opt/webapp/static
+useradd --system --no-create-home --shell /sbin/nologin webapp || true
 
-cat <<'PYEOF' > /opt/webapp/server.py
+BUNDLE_PATH="/tmp/cloude-ops-latest.tar.gz"
+HAS_BUNDLE="false"
+
+if [[ -n "${assets_bucket_name}" ]]; then
+  echo "Downloading cloude-ops release bundle from s3://${assets_bucket_name}/${app_bundle_key}..."
+  if aws s3 cp "s3://${assets_bucket_name}/${app_bundle_key}" "$${BUNDLE_PATH}" --region "${aws_region}"; then
+    tar -xzf "$${BUNDLE_PATH}" -C /opt/webapp
+    rm -f "$${BUNDLE_PATH}"
+    HAS_BUNDLE="true"
+    echo "cloude-ops release bundle extracted successfully."
+  else
+    echo "WARN: Release bundle not found in S3 yet; using minimal fallback server until uploaded."
+  fi
+fi
+
+if [[ "$${HAS_BUNDLE}" == "true" && -f /opt/webapp/main.py && -f /opt/webapp/requirements.txt ]]; then
+  python3 -m venv /opt/webapp/.venv
+  /opt/webapp/.venv/bin/pip install --no-cache-dir --upgrade pip
+  /opt/webapp/.venv/bin/pip install --no-cache-dir -r /opt/webapp/requirements.txt
+  EXEC_CMD="/opt/webapp/.venv/bin/uvicorn main:app --host 0.0.0.0 --port ${app_port}"
+else
+  cat <<'PYEOF' > /opt/webapp/server.py
 #!/usr/bin/env python3
 import json
 import os
@@ -27,18 +49,13 @@ class AppHandler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         if self.path == "/health":
-            self._send_json(200, {
-                "status": "UP",
-                "service": "cloude-ops",
-                "mode": os.environ.get("DEMO_MODE", "false"),
-                "region": "${aws_region}",
-            })
+            self._send_json(200, {"status": "UP", "service": "cloude-ops", "mode": "fallback", "region": "${aws_region}"})
         elif self.path == "/info":
             self._send_json(200, {
                 "service": "cloude-ops",
                 "environment": os.environ.get("APP_ENV", "${environment}"),
                 "region": "${aws_region}",
-                "mode": "live-aws",
+                "mode": "fallback",
                 "hostname": socket.gethostname(),
                 "timestamp": datetime.now(timezone.utc).isoformat(),
             })
@@ -46,8 +63,7 @@ class AppHandler(BaseHTTPRequestHandler):
             html = (
                 "<html><body style='background:#060913;color:#e2e8f0;font-family:sans-serif;margin:2rem'>"
                 "<h1>cloude-ops Multi-Cloud Command Center</h1>"
-                "<p>Environment: ${environment} | Region: ${aws_region} | Mode: live-aws (DEMO_MODE=false)</p>"
-                "<p>Host: " + socket.gethostname() + "</p>"
+                "<p>Waiting for S3 release bundle upload. Run <code>./scripts/build-and-upload.sh</code>.</p>"
                 "<p><a style='color:#22d3ee' href='/health'>/health</a> | <a style='color:#22d3ee' href='/info'>/info</a></p>"
                 "</body></html>"
             ).encode("utf-8")
@@ -66,21 +82,27 @@ class AppHandler(BaseHTTPRequestHandler):
 if __name__ == "__main__":
     HTTPServer(("0.0.0.0", int(os.environ.get("APP_PORT", "${app_port}"))), AppHandler).serve_forever()
 PYEOF
+  EXEC_CMD="/usr/bin/python3 /opt/webapp/server.py"
+fi
 
-useradd --system --no-create-home --shell /sbin/nologin webapp || true
 chown -R webapp:webapp /opt/webapp /var/log/webapp
 
 cat <<EOF > /etc/systemd/system/webapp.service
 [Unit]
-Description=Terraform Demo Multi-Tier Web App
+Description=cloude-ops Multi-Cloud Command Center
 After=network.target
 
 [Service]
+Type=simple
 User=webapp
 Group=webapp
+WorkingDirectory=/opt/webapp
 Environment=APP_ENV=${environment}
 Environment=APP_PORT=${app_port}
-ExecStart=/usr/bin/python3 /opt/webapp/server.py
+Environment=AWS_REGION=${aws_region}
+Environment=DEMO_MODE=false
+Environment=STATIC_DIR=/opt/webapp/static
+ExecStart=$${EXEC_CMD}
 Restart=always
 RestartSec=3
 StandardOutput=append:/var/log/webapp/app.log

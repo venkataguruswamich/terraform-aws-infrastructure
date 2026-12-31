@@ -39,6 +39,8 @@ resource "aws_launch_template" "app" {
     app_port           = var.app_port
     app_log_group_name = var.app_log_group_name
     aws_region         = var.aws_region
+    assets_bucket_name = var.assets_bucket_name
+    app_bundle_key     = var.app_bundle_key
   }))
 
   tag_specifications {

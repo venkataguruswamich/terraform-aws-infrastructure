@@ -17,5 +17,10 @@ if [[ "${CONFIRM}" != "${ENV_NAME}" ]]; then
 fi
 
 terraform init -reconfigure -backend-config="${BACKEND_FILE}"
-terraform destroy -var-file="${VARS_FILE}"
+if ! terraform destroy -var-file="${VARS_FILE}"; then
+  echo ""
+  echo "TIP: If destroy failed with 'BucketNotEmpty' on a versioned S3 bucket (when force_destroy_buckets = false),"
+  echo "     empty all object versions & delete markers first, then re-run ./scripts/destroy.sh ${ENV_NAME}."
+  exit 1
+fi
 echo "=== Infrastructure destroyed. Remember: bootstrap/ state bucket is kept protected (prevent_destroy = true). ==="

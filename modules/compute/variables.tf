@@ -74,6 +74,18 @@ variable "aws_region" {
   type        = string
 }
 
+variable "assets_bucket_name" {
+  description = "Private S3 bucket hosting the cloude-ops release bundle (releases/cloude-ops-latest.tar.gz)"
+  type        = string
+  default     = ""
+}
+
+variable "app_bundle_key" {
+  description = "S3 object key for the cloude-ops release tarball"
+  type        = string
+  default     = "releases/cloude-ops-latest.tar.gz"
+}
+
 variable "tags" {
   description = "Common tags"
   type        = map(string)

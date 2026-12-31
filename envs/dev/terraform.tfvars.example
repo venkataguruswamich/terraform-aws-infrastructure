@@ -1,5 +1,5 @@
 # Copy to envs/dev/terraform.tfvars (gitignored) and customize as needed.
-project_name          = "tf-multitier"
+project_name          = "cloude-ops"
 environment           = "dev"
 aws_region            = "ap-south-1"
 vpc_cidr              = "10.10.0.0/16"

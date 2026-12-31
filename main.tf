@@ -95,6 +95,7 @@ module "compute" {
   max_size              = var.max_size
   app_log_group_name    = aws_cloudwatch_log_group.app.name
   aws_region            = var.aws_region
+  assets_bucket_name    = module.s3_assets.bucket_name
   tags                  = local.common_tags
 }
 

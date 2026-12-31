@@ -1,750 +1,631 @@
-# Infrastructure as Code with Terraform
+# Unified AWS Multi-Tier Infrastructure + `cloude-ops` Multi-Cloud Command Center
 
-A complete, modular, multi-tier **AWS infrastructure** provisioned with **Terraform >= 1.10**, featuring a custom multi-AZ VPC, public/private subnets, Internet Gateway, optional NAT Gateway, Application Load Balancer, Auto Scaling EC2 compute with IMDSv2 and SSM Session Manager, least-privilege IAM & Security Groups, S3 asset bucket, **S3 remote state with native S3 lockfiles (`use_lockfile = true`)**, CloudWatch monitoring/logs/alarms, security scanning configs, and a working Python web application with automated tests and Docker support.
+An end-to-end **Infrastructure as Code (Terraform `>= 1.10`)** and **Full-Stack Multi-Cloud Observability Platform (`cloude-ops`)** in one production-grade repository.
 
-### What Is Infrastructure as Code (IaC) with Terraform?
-**Infrastructure as Code (IaC)** means building and managing cloud resources (servers, networks, load balancers, storage, security rules) by writing **code files** instead of manually clicking buttons in the AWS Console. **Terraform** reads those files, previews every change (`terraform plan`), creates resources automatically in the right order (`terraform apply`), and tears everything down cleanly (`terraform destroy`) — giving you **consistent**, **version-controlled**, and **cost-friendly** environments.
+- **Infrastructure Layer (Terraform):** Provisions a hardened, zero-SSH, multi-AZ AWS VPC (`10.20.0.0/16` in `ap-south-1`), public ALB (with optional access logs, ACM HTTPS redirect & WAFv2), private Auto Scaling EC2 compute (`IMDSv2` + `SSM Session Manager`), free **S3 VPC Gateway Endpoint**, optional rotating **KMS CMK**, CloudWatch logs/alarms/dashboard + SNS email alerts, **S3 remote state with native lockfiles (`use_lockfile = true`)**, and automated **GitHub Actions DevSecOps gates** (`fmt`, `validate`, `TFLint`, `Gitleaks`, `Checkov`, `Trivy`).
+- **Application Layer (`cloude-ops`):** A dark-mode React 18 + TypeScript + Vite + Tailwind + Recharts + Framer Motion frontend paired with a Python FastAPI + WebSockets + `boto3` backend exposing **Executive Command Center**, **FinOps & Cost Intelligence**, **DevSecOps & Terraform Drift**, **Chaos Engineering & ASG Lab**, and **S3 Artifact Vault & Live Log Explorer** — running seamlessly behind the ALB on port **`8080`** (with `/health` and `/info`).
 
-### What This Project Is About (In Short)
-- **Networking & Security:** Multi-AZ VPC, public/private subnets, Internet Gateway, optional NAT Gateway, **free S3 VPC Gateway Endpoint**, and strict Security Groups (**no SSH port `22`** — only `ALB → EC2 :8080`).
-- **Compute & Load Balancing:** Hardened public **Application Load Balancer** (optional access logs, HTTPS redirect & WAFv2) forwarding to an **Auto Scaling Group** of EC2 instances with **IMDSv2** and **SSM Session Manager**.
-- **Storage & Encryption:** Private, versioned, encrypted **S3 buckets** plus an optional rotating **KMS Customer-Managed Key** (`enable_kms_cmk`).
-- **State, Monitoring & CI/CD:** Encrypted **S3 remote state with native lockfiles (`use_lockfile = true`)**, CloudWatch logs/alarms/dashboard + SNS alerts, and **GitHub Actions** running `fmt`, `validate`, `TFLint`, `Gitleaks`, `Checkov`, and `Trivy` on every PR.
-- **App & FinOps Design:** Includes the unified **`cloude-ops` Multi-Cloud Command Center** (`app/backend/` FastAPI + WebSockets + `boto3`, `app/frontend/` React 18 + Vite + Tailwind + Recharts) running on port `8080` behind the ALB, plus feature flags that keep `dev` low-cost while enabling full high availability in `prod`.
+![Unified AWS Multi-Tier Infrastructure + cloude-ops Command Center](docs/architecture-diagram.png)
 
-> **In one sentence:** *A modular, production-ready AWS multi-tier infrastructure built with Terraform `>= 1.10`, native S3 state locking, zero-SSH SSM access, automated DevSecOps CI/CD gates, and cost-controlled `dev`/`prod` environments.*
+> **What Is Infrastructure as Code (IaC) with Terraform?** Instead of clicking buttons manually in the AWS Console ("ClickOps"), Terraform lets you define networks, servers, security rules, and monitoring in version-controlled code files — previewing changes (`terraform plan`), applying them reliably (`terraform apply`), and destroying them cleanly (`terraform destroy`).
 
 ---
 
-## 1. Project Introduction & Business Use Case
-
-### The Business Problem
-Provisioning cloud infrastructure manually in the AWS Console (**"ClickOps"**) introduces serious operational, security, and financial risks:
-- **Configuration drift & unreproducible environments:** `dev` and `prod` gradually diverge, causing "works in dev, breaks in prod" outages.
-- **Over-permissive network & identity exposure:** Exposed SSH port `22`, public compute subnets, long-lived IAM access keys, and SSRF-vulnerable IMDSv1 metadata endpoints.
-- **Unencrypted storage & weak observability:** Unencrypted disks/buckets/logs and missing alarms that delay incident detection.
-- **State corruption during collaboration:** Local or unlocked state files risk concurrent edits overwriting live infrastructure.
-- **Unexpected cloud bills:** Always-on NAT Gateways, WAFs, or forgotten lab resources silently accumulate hourly charges.
-
-### The Engineering Solution
-This repository replaces manual setup with **version-controlled, modular Terraform (`>= 1.10`)** and automated **shift-left DevSecOps gates**:
-- **Reusable multi-tier modules:** 8 cohesive modules (`vpc`, `security-groups`, `iam`, `kms`, `s3-assets`, `alb`, `compute`, `monitoring`) orchestrated from `main.tf`.
-- **Safe remote state & native locking:** Encrypted, versioned S3 backend (`bootstrap/main.tf`) using Terraform 1.10+ native conditional-write lockfiles (`use_lockfile = true`) — no DynamoDB table required.
-- **Zero-SSH, Zero-Trust compute:** Multi-AZ VPC isolation with **SG chaining (`ALB -> EC2 :8080` only)**, **IMDSv2 enforced**, **SSM Session Manager** shell access, and a **free S3 VPC Gateway Endpoint** (`enable_s3_endpoint = true`).
-- **Hardened ingress & encryption at rest:** ALB drops invalid header fields (`drop_invalid_header_fields = true`), supports optional **ALB Access Logs** and **AWS WAFv2**, and optional rotating **KMS CMK** encryption for S3 assets, CloudWatch Log Groups, and SNS alerts.
-- **Shift-left CI/CD compliance:** GitHub Actions (`.github/workflows/terraform-ci.yml`) runs Python unit tests, `terraform fmt`, `terraform validate`, `TFLint`, `Gitleaks`, `Checkov`, and `Trivy` on every pull request, plus a template for passwordless **OIDC `terraform plan` & daily drift detection** (`.github/workflows/terraform-plan-oidc.yml.example`).
-
-### Dual-Mode FinOps Strategy (`dev` vs. `prod`)
-| Feature Flag | `envs/dev` (Low-Cost Lab) | `envs/prod` (Hardened HA) | Why It Matters |
-| --- | --- | --- | --- |
-| `enable_nat_gateway` | `false` | `true` | Avoids NAT Gateway hourly charges during learning; enforces private EC2 subnets in `prod` |
-| `enable_s3_endpoint` | `true` | `true` | **Free** S3 Gateway Endpoint eliminates NAT data-processing fees for S3 traffic |
-| `enable_alb_access_logs` | `false` | `true` | Captures forensic HTTP request logs in encrypted S3 for `prod` auditing |
-| `enable_waf` | `false` | `false` *(set `true` as needed)* | Optional AWS WAFv2 Managed Rules; disabled by default to avoid hourly WAF fees |
-| `enable_kms_cmk` | `false` | `true` | Saves ~\$1/mo in `dev`; enables rotating CMK encryption in `prod` |
-| `instance_type` / ASG | `t3.micro` (`1–2`) | `t3.small` (`2–6`) | Right-sized lab footprint vs. multi-AZ auto-scaling capacity |
-
-### Business Value & Module Mapping Table
-| Enterprise Requirement | Implementation in This Repository | Exact File(s) / Module(s) |
-| --- | --- | --- |
-| **Zero-Trust Network & Access** | No SSH port `22`, SG-to-SG chaining (`:8080`), IMDSv2, SSM Session Manager, private subnets in `prod` | `modules/security-groups/`, `modules/iam/`, `modules/compute/` |
-| **High Availability & Resilience** | Multi-AZ VPC (2 AZs), ALB health checks (`/health`), ASG rolling refreshes & CPU target tracking | `modules/vpc/`, `modules/alb/`, `modules/compute/` |
-| **State Integrity & Collaboration** | Encrypted, versioned S3 remote state with `use_lockfile = true` & `prevent_destroy = true` | `backend.tf`, `bootstrap/main.tf`, `envs/*/backend.hcl.example` |
-| **Encryption & Edge Hardening** | Optional rotating KMS CMK, `drop_invalid_header_fields = true`, optional ALB Access Logs & WAFv2, TLS-only S3 | `modules/kms/`, `modules/alb/`, `modules/s3-assets/` |
-| **FinOps Cost Control** | Feature flags for NAT/WAF/KMS/logs, free S3 Gateway Endpoint, OmniCloud FinOps dashboard (`app/`) | `variables.tf`, `locals.tf`, `envs/*/*.example`, `app/` |
-| **Observability & Incident Response** | App logs, VPC Flow Logs, 3 CloudWatch alarms, overview dashboard, SNS email alerts | `main.tf`, `modules/vpc/`, `modules/monitoring/` |
-| **Automated DevSecOps Compliance** | `fmt`, `validate`, `TFLint`, `Gitleaks`, `Checkov`, `Trivy` on PRs + OIDC drift-detection template | `.github/workflows/terraform-ci.yml`, `.github/workflows/terraform-plan-oidc.yml.example`, `scripts/security-scan.sh` |
-
----
-
-## 2. Architecture Diagram
-
-![AWS Infrastructure Architecture](docs/architecture-diagram.png)
-
-### Traffic & Control Flow
-- **Outside VPC — Internet Users:** Send `HTTP :80` (or `HTTPS :443` when `certificate_arn` is configured) traffic into the VPC through the **Internet Gateway**.
-- **Outside VPC — Terraform CLI (`>= 1.10`):** Provisions and manages all AWS resources, storing encrypted remote state in the **S3 State Bucket** using native conditional-write lockfiles (`use_lockfile = true`).
-- **Outside VPC — CloudWatch:** Collects **VPC Flow Logs**, EC2 application logs (`/aws/ec2/<prefix>-webapp`), and hosts 3 metric alarms (`alb-5xx-high`, `unhealthy-targets`, `asg-high-cpu`) plus an overview dashboard.
-- **VPC (`10.10.0.0/16`, 2 Availability Zones: `ap-south-1a`, `ap-south-1b`):**
-  - **Public Subnets (`10.10.1.0/24`, `10.10.2.0/24`):** Host the **Application Load Balancer (ALB)** across both AZs and the optional **NAT Gateway** (`prod: true` | `dev: false`).
-  - **Private Subnets (`10.10.10.0/24`, `10.10.20.0/24`):** Host the **Auto Scaling Group (ASG)** running Amazon Linux 2023 EC2 instances with the Python web app on port `8080`, **IMDSv2 enforced**, encrypted 20 GB `gp3` EBS volumes, and **SSM Session Manager** access.
-- **Storage & Security:**
-  - **Security Group Chaining:** `ALB SG -> App SG :8080 ONLY` (zero SSH port `22` ingress anywhere).
-  - **Private S3 Assets Bucket:** Encrypted (AES256), versioned, public access blocked, TLS-only bucket policy; accessed by EC2 via a least-privilege IAM instance profile over HTTPS.
-
-> **Cost-Saving Dev Mode:** When `enable_nat_gateway = false` (default in `dev`), instances run in public subnets with **no public SSH port** (only port `8080` from the ALB SG) so you avoid the ~$32/month NAT Gateway charge while learning. Set `enable_nat_gateway = true` in `prod` to place EC2 inside private subnets behind NAT.
-
-### Repository Structure (AWS)
+## 1. Complete Repository Structure & File-by-File Explanation
 
 ```text
 terraform-aws-infrastructure/
-├── versions.tf                 # Terraform >= 1.10.0 & hashicorp/aws (~> 5.80)
-├── backend.tf                  # S3 remote state + native lockfile (use_lockfile = true)
-├── providers.tf                # AWS provider region & default_tags
-├── locals.tf                   # Computed names, subnet selection & common_tags
-├── variables.tf                # Input declarations & validation rules
-├── main.tf                     # Root orchestrator calling all 7 modules
-├── outputs.tf                  # app_url, alb_dns_name, asg_name, vpc_id, etc.
+├── versions.tf                                 # Pins Terraform >= 1.10.0 & hashicorp/aws (~> 5.80)
+├── backend.tf                                  # S3 remote state + native lockfile (use_lockfile = true)
+├── providers.tf                                # AWS provider region & default_tags
+├── locals.tf                                   # Computed names, subnet selection & common_tags
+├── variables.tf                                # Root inputs, validations & FinOps feature flags
+├── main.tf                                     # Root orchestrator wiring all 8 Terraform modules
+├── outputs.tf                                  # Exports app_url, alb_dns_name, asg_name, vpc_id, etc.
+├── docker-compose.yml                          # Runs unified cloude-ops backend + frontend on port 8080
+├── .env.example                                # Safe template for DEMO_MODE, AWS_PROFILE & regions
+├── .gitignore                                  # Blocks state, tfplans, .env, tfvars, node_modules, dist
+├── .tflint.hcl                                 # TFLint configuration & AWS ruleset
+├── .checkov.yaml                               # Checkov IaC policy config & documented lab skips
+├── .trivyignore                                # Trivy ignore rules (if needed)
 ├── bootstrap/
-│   └── main.tf                 # Encrypted, versioned S3 state bucket (prevent_destroy = true)
+│   └── main.tf                                 # One-time versioned, encrypted S3 state bucket (prevent_destroy = true)
 ├── modules/
-│   ├── vpc/                    # VPC, subnets, IGW, optional NAT, free S3 endpoint, Flow Logs
-│   ├── security-groups/        # ALB SG & App SG (port 8080 only; no SSH port 22)
-│   ├── iam/                    # EC2 IAM Role (SSM + scoped S3 + CW Logs + Cost Explorer)
-│   ├── kms/                    # Optional rotating KMS CMK for S3, CW Logs & SNS
-│   ├── s3-assets/              # Private encrypted versioned S3 assets bucket (TLS only)
-│   ├── alb/                    # Hardened ALB, optional access logs & WAFv2, HTTP/HTTPS
-│   ├── compute/                # Launch Template (IMDSv2, gp3), ASG, user_data, CPU scaling
-│   └── monitoring/             # CloudWatch Dashboard, 3 Alarms, optional KMS-encrypted SNS
+│   ├── vpc/                                    # VPC, 2 public + 2 private subnets, IGW, optional NAT, free S3 endpoint, Flow Logs
+│   ├── security-groups/                        # Least-privilege ALB SG & App SG (port 8080 only; zero SSH port 22)
+│   ├── iam/                                    # EC2 IAM Role (SSM + scoped S3 + CW Logs + Cost Explorer read)
+│   ├── kms/                                    # Optional rotating KMS CMK (S3, CloudWatch Logs, SNS)
+│   ├── s3-assets/                              # Private encrypted versioned S3 assets bucket (TLS-only policy)
+│   ├── alb/                                    # Hardened ALB, Target Group (/health), optional access logs, HTTPS & WAFv2
+│   ├── compute/                                # Launch Template (IMDSv2, gp3), ASG, user_data.sh.tftpl, CPU scaling
+│   └── monitoring/                             # CloudWatch Dashboard, 3 Metric Alarms & optional KMS-encrypted SNS topic
 ├── envs/
-│   ├── dev/                    # backend.hcl.example & terraform.tfvars.example (no NAT)
-│   └── prod/                   # backend.hcl.example & terraform.tfvars.example (NAT + HA)
+│   ├── dev/                                    # Low-cost lab templates (NAT/WAF/KMS off, t3.micro, 1-2 nodes)
+│   └── prod/                                   # Hardened HA templates (NAT/logs/KMS on, t3.small, 2-6 nodes)
 ├── app/
-│   ├── backend/                # cloude-ops FastAPI + WebSockets + boto3 + test_main.py
-│   ├── frontend/               # React 18 + TypeScript + Vite + Tailwind + Recharts UI
-│   └── start.sh                # Local dual-service launcher (backend + frontend)
-├── scripts/                    # bootstrap-state, validate, provision, destroy, security-scan
-├── .github/workflows/          # terraform-ci.yml & terraform-plan-oidc.yml.example
-├── .tflint.hcl, .checkov.yaml  # IaC linting & security policy configs
-├── docker-compose.yml          # Local container test setup
-└── docs/                       # architecture-diagram.png, terraform-code-flow.png & guides
+│   ├── start.sh                                # Local dual-service launcher (FastAPI + Vite dev server)
+│   ├── backend/
+│   │   ├── main.py                             # FastAPI API, WebSocket stream, Chaos simulator & boto3 hooks
+│   │   ├── test_main.py                        # Unit & AST contract tests (/health, /info, API routes)
+│   │   ├── requirements.txt                    # FastAPI, Uvicorn, boto3, Pydantic, WebSockets
+│   │   └── Dockerfile                          # Non-root Python 3.12 container with HEALTHCHECK
+│   └── frontend/
+│       ├── package.json                        # React 18, TypeScript, Vite, Tailwind, Recharts, Framer Motion
+│       ├── Dockerfile                          # Multi-stage unprivileged Nginx container (USER 101, port 8080)
+│       ├── nginx.conf                          # Serves SPA & proxies /health, /info, /api/, /ws/ to backend
+│       └── src/                                # App, api.ts, types.ts, 5 UI components & 5 dashboard views
+├── scripts/
+│   ├── bootstrap-state.sh                      # Bootstraps encrypted S3 remote state bucket once
+│   ├── build-and-upload.sh                     # Builds React dist/ + packages FastAPI & uploads to S3 assets bucket
+│   ├── validate.sh                             # Runs backend tests, fmt, validate & optional tflint
+│   ├── security-scan.sh                        # Runs Gitleaks, Trivy & Checkov locally
+│   ├── provision.sh                            # Runs init, fmt, validate, plan, confirmation prompt & apply
+│   └── destroy.sh                              # Safely tears down an environment (preserves bootstrap bucket)
+├── .github/workflows/
+│   ├── terraform-ci.yml                        # PR/push CI: tests, fmt, validate, TFLint, Gitleaks, Checkov, Trivy
+│   └── terraform-plan-oidc.yml.example         # Passwordless OIDC terraform plan & daily drift detection template
+└── docs/                                       # architecture-diagram.png, terraform-code-flow.png & deep-dive guides
 ```
 
----
-
-## 3. Why Each Tool & AWS Service Is Required
-
-| Component | Role | Why It Matters |
-| --- | --- | --- |
-| **Terraform >= 1.10** | Infrastructure as Code | Declarative plans, diffs, modules, and native S3 state locking (`use_lockfile = true`) |
-| **S3 Remote Backend** | Centralized state & lockfile | Enables team collaboration with encryption, versioning, and lock safety (no DynamoDB needed!) |
-| **VPC + Subnets + IGW/NAT** | Isolated network layer | Separates public load balancing from private compute across 2 AZs |
-| **Security Groups** | Stateful instance firewall | Enforces least privilege (ALB -> App `:8080` only; zero port `22`!) |
-| **ALB + Target Group** | Layer 7 HTTP/HTTPS load balancer | Distributes traffic, checks `/health`, handles zero-downtime instance refreshes |
-| **EC2 Launch Template + ASG** | Self-healing compute tier | Enforces IMDSv2, encrypted gp3 EBS, and CPU target-tracking autoscaling |
-| **IAM Role & SSM** | Passwordless server identity | Grants scoped S3/CloudWatch access + shell access via SSM Session Manager |
-| **CloudWatch** | Observability & alerting | Stores VPC Flow Logs, app logs, dashboards, and 5xx/unhealthy/CPU alarms |
+### Module & Feature-Flag Matrix (`dev` vs. `prod`)
+| Module / Flag | `envs/dev` (Low-Cost Lab) | `envs/prod` (Hardened HA) | Purpose |
+| --- | --- | --- | --- |
+| `enable_nat_gateway` | `false` | `true` | Places `prod` EC2 in private subnets behind NAT; saves hourly cost in `dev` |
+| `enable_s3_endpoint` | `true` | `true` | **Free** S3 VPC Gateway Endpoint (zero NAT data-processing fees for S3) |
+| `enable_alb_access_logs` | `false` | `true` | Stores ALB HTTP logs in private encrypted, versioned S3 bucket |
+| `enable_waf` | `false` | `false` *(set `true` as needed)* | Optional AWS WAFv2 Managed Rules attached to ALB |
+| `enable_kms_cmk` | `false` | `true` | Rotating KMS CMK for S3 assets, CloudWatch Logs & SNS alerts |
+| `instance_type` / ASG | `t3.micro` (`1–2` nodes) | `t3.small` (`2–6` nodes) | Right-sized learning vs. multi-AZ auto-scaling capacity |
+| `force_destroy_buckets` | `true` | `false` | Fast lab teardown vs. accidental deletion protection in `prod` |
 
 ---
 
-## 4. Prerequisites (Ubuntu Linux)
+## 2. End-to-End Execution Workflow
 
-- Git, curl, Python 3.11+, Docker Engine (for local app testing)
-- Terraform `>= 1.10.0` (tested with `v1.15.3`)
-- AWS CLI v2 (or Azure CLI `az` / Google Cloud SDK `gcloud` if deploying to Azure / GCP)
-- Optional security linters: `tflint`, `trivy`, `checkov`, `gitleaks`
+![Terraform Code and Execution Flow](docs/terraform-code-flow.png)
+
+1. **Bootstrap (`bootstrap/main.tf`):** Create the encrypted, versioned S3 remote state bucket once per AWS account (`prevent_destroy = true`).
+2. **Validate & Scan (`scripts/validate.sh`, `scripts/security-scan.sh`):** Run `app/backend/` tests, `terraform fmt`, `terraform validate`, `TFLint`, `Gitleaks`, `Checkov`, and `Trivy` before touching AWS.
+3. **Provision (`scripts/provision.sh <env>`):** Initializes the S3 backend (`use_lockfile = true`), builds the execution plan, prompts for approval, and creates all 8 modules in dependency order (`vpc` / `s3-assets` / `kms` → `security-groups` / `iam` → `alb` → `compute` → `monitoring`).
+4. **Serve & Observe (`cloude-ops` on `:8080`):** The public ALB routes HTTP/HTTPS traffic to private EC2 instances on port `8080` (SG-chained, zero SSH port `22`). The `cloude-ops` FastAPI backend exposes `/health`, `/info`, `/api/*`, and `WS /ws/telemetry`, aggregating AWS (`boto3`), Azure, and GCP metrics into one UI.
+5. **Teardown (`scripts/destroy.sh <env>`):** Reverses the dependency graph to destroy all chargeable environment resources cleanly while keeping the protected `bootstrap/` S3 state bucket intact.
 
 ---
 
-## 5. Step-by-Step Deployment & Local Run Guide
+## 3. Step-by-Step Deployment Guides
 
-Click any stage below to expand its exact commands, flags, and verification notes. All commands match `scripts/` and `envs/`.
+### 3.1 Local Deployment (Ubuntu / RHEL — Zero Cloud Cost)
 
 <details open>
-<summary><b>🚀 Stage 1: Local Testing (Zero AWS Account Needed)</b></summary>
+<summary><b>🐳 Option A: Unified Docker Compose (Recommended — Port 8080)</b></summary>
 
 ```bash
 git clone https://github.com/venkataguruswamich/terraform-aws-infrastructure.git
 cd terraform-aws-infrastructure
-chmod +x scripts/*.sh
+chmod +x scripts/*.sh app/start.sh
 
-# 1. Run Python unit tests, terraform fmt/validate (root & bootstrap), and optional tflint
-./scripts/validate.sh
-
-# 2. Optional: run local security scans (gitleaks, trivy, checkov if installed)
-./scripts/security-scan.sh
-
-# 3. Optional: run the unified cloude-ops stack locally via Docker Compose (port 8080)
 cp .env.example .env
+# DEMO_MODE=true runs immediately with zero cloud keys required.
+# Set DEMO_MODE=false + AWS_PROFILE=terraform-proc for live AWS boto3 telemetry.
+
 docker compose up --build -d
-curl -s http://localhost:8080/health
-curl -s http://localhost:8080/info
+docker compose ps
+
+# Verify backend proxy endpoints & open UI
+curl -i http://localhost:8080/health
+curl -i http://localhost:8080/info
+# Dashboard UI: http://localhost:8080
+
 docker compose down
 ```
 
-**Expected output:** All `app/backend/` unit & contract tests print `OK`, `terraform validate` prints `Success! The configuration is valid.`, and `/health` returns `{"status": "UP", "service": "cloude-ops", ...}`.
-
 </details>
 
 <details>
-<summary><b>🔐 Stage 2: AWS Prerequisites & Authentication</b></summary>
-
-Authenticate with short-lived credentials (AWS SSO, IAM role, or temporary env vars — **never commit keys**). See [Section 6](#6-how-to-generate-credentials--keys-aws-azure--gcp) for full key generation steps across AWS, Azure, and GCP.
+<summary><b>⚡ Option B: Native Local Dev Mode (<code>./app/start.sh</code>)</b></summary>
 
 ```bash
-aws sso login   # or configure your IAM role / AWS CLI profile
-aws sts get-caller-identity
+cd terraform-aws-infrastructure
+DEMO_MODE=true ./app/start.sh
 ```
+- **React/Vite Dashboard:** `http://localhost:5173`
+- **FastAPI Swagger Docs:** `http://localhost:8000/docs`
+- **Health Check:** `http://localhost:8000/health`
 
 </details>
 
 <details>
-<summary><b>🪣 Stage 3: Remote State Bootstrap (One-Time Setup)</b></summary>
-
-Creates the versioned, AES256-encrypted, TLS-only S3 bucket (`prevent_destroy = true`) for Terraform remote state and native lockfiles (`use_lockfile = true`):
+<summary><b>🛡️ Option C: Local Validation & Security Scans</b></summary>
 
 ```bash
-# Usage: ./scripts/bootstrap-state.sh <globally-unique-tfstate-bucket-name> [aws-region]
-./scripts/bootstrap-state.sh my-unique-tfstate-bucket-2026 ap-south-1
-```
-
-</details>
-
-<details>
-<summary><b>⚙️ Stage 4: Dev Environment Configuration & Provisioning</b></summary>
-
-```bash
-cp envs/dev/backend.hcl.example envs/dev/backend.hcl
-cp envs/dev/terraform.tfvars.example envs/dev/terraform.tfvars
-
-# Edit envs/dev/backend.hcl and replace:
-#   bucket = "replace-with-unique-tfstate-bucket-name"
-# with your actual state bucket name.
-
-# Runs: init -reconfigure -> fmt -check -> validate -> plan -out=tfplan-dev -> prompt (yes/no) -> apply
-./scripts/provision.sh dev
-```
-
-</details>
-
-<details>
-<summary><b>✅ Stage 5: Verification & Cleanup (Dev)</b></summary>
-
-```bash
-# 1. Test live ALB endpoints
-ALB_URL=$(terraform output -raw app_url)
-curl -i "${ALB_URL}/health"
-curl -i "${ALB_URL}/info"
-
-# 2. Optional: connect to an ASG instance via AWS SSM Session Manager (no SSH key needed)
-ASG_NAME=$(terraform output -raw asg_name)
-INSTANCE_ID=$(aws autoscaling describe-auto-scaling-groups \
-  --auto-scaling-group-names "${ASG_NAME}" \
-  --region ap-south-1 \
-  --query 'AutoScalingGroups[0].Instances[0].InstanceId' \
-  --output text)
-aws ssm start-session --target "${INSTANCE_ID}" --region ap-south-1
-
-# 3. Destroy all dev resources to stop billing (type 'dev' when prompted)
-#    Note: bootstrap/ S3 state bucket stays protected (prevent_destroy = true).
-./scripts/destroy.sh dev
+./scripts/validate.sh       # Runs app/backend tests, fmt, validate (root & bootstrap) & optional tflint
+./scripts/security-scan.sh  # Runs gitleaks, trivy & checkov (if installed)
 ```
 
 </details>
 
 ---
 
-## 5A. Production Deployment Guide (`envs/prod/` — Verified AWS Architecture)
-
-The production environment deploys a resilient, multi-AZ architecture using the verified configuration in `envs/prod/terraform.tfvars.example`, `envs/prod/backend.hcl.example`, `main.tf`, `bootstrap/main.tf`, and `modules/*`.
-
-### Verified Production Configuration (`prod`)
-
-| Setting / Component | Verified Value / Configuration | Source |
-| --- | --- | --- |
-| **Cloud Provider & Region** | AWS — `ap-south-1` (Mumbai) | `envs/prod/terraform.tfvars.example` |
-| **Environment** | `prod` | `envs/prod/terraform.tfvars.example` |
-| **VPC CIDR** | `10.20.0.0/16` (DNS support & hostnames enabled) | `envs/prod/terraform.tfvars.example`, `modules/vpc/` |
-| **Availability Zones** | `ap-south-1a`, `ap-south-1b` | `envs/prod/terraform.tfvars.example` |
-| **Public Subnets (2)** | `10.20.1.0/24`, `10.20.2.0/24` (`map_public_ip_on_launch = false`) | `envs/prod/terraform.tfvars.example`, `modules/vpc/` |
-| **Private Subnets (2)** | `10.20.10.0/24`, `10.20.20.0/24` | `envs/prod/terraform.tfvars.example`, `modules/vpc/` |
-| **Internet Gateway & NAT** | 1 Internet Gateway + 1 NAT Gateway & Elastic IP (`enable_nat_gateway = true`) | `modules/vpc/` |
-| **Load Balancer** | Public Application Load Balancer (HTTP `:80`; HTTPS `:443` when `certificate_arn` is set) | `modules/alb/` |
-| **Compute (ASG)** | EC2 Auto Scaling Group — Amazon Linux 2023, `t3.small`, `min = 2`, `desired = 2`, `max = 6`, IMDSv2 enforced, 20 GB encrypted `gp3` EBS | `envs/prod/terraform.tfvars.example`, `modules/compute/` |
-| **Application & Health** | Python web app on port `8080`, ALB health check on `/health` (HTTP `200`) | `modules/alb/`, `modules/compute/user_data.sh.tftpl` |
-| **S3 Assets Bucket** | Private, AES256-encrypted, versioned, public access blocked, TLS-only policy (`force_destroy_buckets = false`) | `envs/prod/terraform.tfvars.example`, `modules/s3-assets/` |
-| **Terraform Remote State** | S3 bucket (versioned, AES256-encrypted, TLS-only, `prevent_destroy = true`) + native S3 locking (`use_lockfile = true`) | `backend.tf`, `bootstrap/main.tf`, `envs/prod/backend.hcl.example` |
-| **IAM & Security** | Least-privilege EC2 IAM role (SSM + scoped S3 read + CW Logs write), Flow Logs IAM role, SG chaining (`ALB -> App :8080` only, no SSH port `22`) | `modules/iam/`, `modules/security-groups/`, `modules/vpc/` |
-| **Observability & Alerts** | App logs (`/aws/ec2/<prefix>-webapp`), VPC Flow Logs (`/aws/vpc/<prefix>-flow-logs`), 30-day retention, 3 CloudWatch alarms, dashboard, SNS email topic | `main.tf`, `modules/vpc/`, `modules/monitoring/` |
-
-> **Why Public ALB + Private EC2 Subnets?** Placing the **ALB in public subnets** allows it to accept HTTP/HTTPS requests from internet users via the Internet Gateway. Placing **EC2 instances in private subnets** (`enable_nat_gateway = true`) removes direct public IPs and internet ingress, shrinking the attack surface to only ALB-forwarded traffic on port `8080`. Outbound traffic (OS updates, SSM Session Manager, CloudWatch agent, S3) routes safely through the NAT Gateway.
-
-### Exact Production Deployment Order (Click Any Step to Expand)
+### 3.2 AWS Deployment (`dev` & `prod`)
 
 <details open>
-<summary><b>🚀 Step 1: Clone Repository & Prepare Scripts</b></summary>
+<summary><b>🔐 Step 1: Generate AWS Access Key / Profile & Verify Identity</b></summary>
+
+Prefer **AWS SSO / IAM Role** in production. For local CLI access:
+1. AWS Console → **IAM → Users → Create user** (e.g., `cloude-ops-deployer`).
+2. Attach least-privilege permissions (or `ReadOnlyAccess` for `DEMO_MODE=false` telemetry; deploy permissions for Terraform).
+3. **Security credentials → Create access key → CLI**, then configure outside Git (`~/.aws/credentials`):
 
 ```bash
-git clone https://github.com/venkataguruswamich/terraform-aws-infrastructure.git
-cd terraform-aws-infrastructure
-chmod +x scripts/*.sh
-```
-
-</details>
-
-<details>
-<summary><b>🛠️ Step 2: Install & Verify Terraform and AWS CLI</b></summary>
-
-```bash
-terraform version   # Requires >= 1.10.0
-aws --version       # AWS CLI v2
-```
-
-</details>
-
-<details>
-<summary><b>🔐 Step 3: Authenticate Using an AWS Profile</b></summary>
-
-Never hardcode AWS keys inside Terraform files or commit credentials:
-
-```bash
-export AWS_PROFILE="<YOUR_AWS_PROFILE>"
-aws sso login --profile "${AWS_PROFILE}"   # omit if using an IAM profile/keys
-```
-
-</details>
-
-<details>
-<summary><b>🪪 Step 4: Verify AWS Identity</b></summary>
-
-```bash
-aws sts get-caller-identity --profile "${AWS_PROFILE}"
 export AWS_PROFILE="terraform-proc"
-aws sts get-caller-identity
-```
+aws configure --profile "${AWS_PROFILE}"
+# Region: ap-south-1 | Output: json
 
-Confirm the returned account and role match your target production account before continuing.
+aws sts get-caller-identity --profile "${AWS_PROFILE}"
+```
+*(No SSH key pair is required — port `22` is completely disabled; instances are accessed via **SSM Session Manager**.)*
 
 </details>
 
 <details>
-<summary><b>🛡️ Step 5: Run Local Validation & Security Scans</b></summary>
-
-```bash
-./scripts/validate.sh
-./scripts/security-scan.sh
-```
-
-</details>
-
-<details>
-<summary><b>🪣 Step 6: Bootstrap the S3 Remote State Bucket (One-Time)</b></summary>
+<summary><b>🪣 Step 2: Bootstrap the Remote State S3 Bucket (One-Time)</b></summary>
 
 ```bash
 ./scripts/bootstrap-state.sh <YOUR_UNIQUE_TFSTATE_BUCKET> ap-south-1
 ```
 
-Creates the versioned, AES256-encrypted, TLS-only state bucket with `prevent_destroy = true`.
+Creates the versioned, AES256-encrypted, TLS-only state bucket with lifecycle cleanup and `prevent_destroy = true`.
 
 </details>
 
 <details>
-<summary><b>📝 Step 7: Configure <code>envs/prod/backend.hcl</code></b></summary>
+<summary><b>⚙️ Step 3: Configure Environment Files (<code>dev</code> or <code>prod</code>)</b></summary>
 
 ```bash
+# For dev (low-cost lab — NAT/WAF/KMS off, t3.micro, 1-2 nodes):
+cp envs/dev/backend.hcl.example envs/dev/backend.hcl
+cp envs/dev/terraform.tfvars.example envs/dev/terraform.tfvars
+
+# OR for prod (hardened HA — NAT/logs/KMS on, t3.small, 2-6 nodes):
 cp envs/prod/backend.hcl.example envs/prod/backend.hcl
-# Update: bucket = "<YOUR_UNIQUE_TFSTATE_BUCKET>"
-# Keep:   key = "prod/terraform.tfstate", region = "ap-south-1", encrypt = true, use_lockfile = true
+cp envs/prod/terraform.tfvars.example envs/prod/terraform.tfvars
+
+# Edit backend.hcl and set bucket = "<YOUR_UNIQUE_TFSTATE_BUCKET>"
+# Edit terraform.tfvars:
+#   - project_name MUST use lowercase letters, numbers, and hyphens (-) ONLY (never underscores '_')
+#     Example: project_name = "cloude-ops" (required for valid S3 bucket & ALB names)
+#   - For prod, set alarm_email = "<YOUR_ALERT_EMAIL>"
 ```
 
 </details>
 
 <details>
-<summary><b>🔌 Step 8: Initialize Terraform with the Production Backend</b></summary>
+<summary><b>🚢 Step 4: Initialize, Plan & Apply Infrastructure</b></summary>
 
+```bash
+# Wrapper script runs: init -reconfigure -> fmt -check -> validate -> plan -> confirm (yes/no) -> apply
+./scripts/provision.sh prod     # or: ./scripts/provision.sh dev
+```
+
+Or run manually:
 ```bash
 terraform init -reconfigure -backend-config=envs/prod/backend.hcl
-```
-
-</details>
-
-<details>
-<summary><b>📄 Step 9: Create <code>envs/prod/terraform.tfvars</code> from Example</b></summary>
-
-```bash
-cp envs/prod/terraform.tfvars.example envs/prod/terraform.tfvars
-```
-
-</details>
-
-<details>
-<summary><b>⚙️ Step 10: Configure Production Variables</b></summary>
-
-Edit `envs/prod/terraform.tfvars`:
-- 1. Clear the stale local state in bootstrap/ so Terraform starts fresh
-  ```bash
-  rm -f bootstrap/terraform.tfstate bootstrap/terraform.tfstate.backup
-  ```
-- 2. Ensure your AWS profile is active
-  ,,,bash
-  export AWS_PROFILE="terraform-proc"
-  ,,,
-- 3. Create your new S3 remote state bucket
-  ,,,bash
-  ./scripts/bootstrap-state.sh cloude-ops-terraform-aws-infrastructure-742016294380-ap-south-1 ap-south-1
-  ,,,
-- 4. Ensure envs/prod/backend.hcl uses the new lowercase bucket name
-,,,bash
-   cat << 'EOF' > envs/prod/backend.hcl
-   bucket       = "cloude-ops-terraform-aws-infrastructure-742016294380-ap-south-1"
-   key          = "prod/terraform.tfstate"
-   region       = "ap-south-1"
-   encrypt      = true
-   use_lockfile = true
-   EOF
- ,,,
-
-- 5. Ensure project_name is lowercase in envs/prod/terraform.tfvars
-  ,,,
-    sed -i 's/project_name *= *"Cloude_ops"/project_name = "cloude-ops"/' envs/prod/terraform.tfvars
-  ,,,
-- 6. Provision your prod infrastructure
-  ,,,bash
-    ./scripts/provision.sh prod
-  ,,,
-
-</details>
-
-<details>
-<summary><b>🔍 Step 11: Run Formatting & Validation Checks</b></summary>
-
-```bash
 terraform fmt -check -recursive
 terraform validate
-```
-
-</details>
-
-<details>
-<summary><b>📋 Step 12: Generate & Inspect the Production Terraform Plan</b></summary>
-
-```bash
 terraform plan -var-file=envs/prod/terraform.tfvars -out=tfplan-prod
+terraform apply tfplan-prod && rm -f tfplan-prod
+
+# Build React 18 frontend + package FastAPI backend & upload to private S3 assets bucket
+./scripts/build-and-upload.sh "$(terraform output -raw assets_bucket_name)" "${AWS_PROFILE}" ap-south-1
+
+# Trigger a rolling ASG refresh so every EC2 instance boots the full cloude-ops dashboard on :8080
+aws autoscaling start-instance-refresh \
+  --auto-scaling-group-name "$(terraform output -raw asg_name)" \
+  --region ap-south-1 --profile "${AWS_PROFILE}" \
+  --preferences '{"MinHealthyPercentage":50,"InstanceWarmup":90}'
 ```
 
-Carefully review every resource to be created, modified, or destroyed before applying.
+> **How EC2 Boots the Full Dashboard:** `modules/compute/user_data.sh.tftpl` downloads `s3://<YOUR_ASSETS_BUCKET>/releases/cloude-ops-latest.tar.gz` via the **free S3 VPC Gateway Endpoint** (zero NAT data charges, zero SSH port `22`, IMDSv2 enforced), installs Python dependencies into `/opt/webapp/.venv`, and runs `uvicorn main:app` via `systemd` — serving the complete **React 18 + Vite + Tailwind + Recharts** UI, `/health`, `/info`, `/api/*`, and `WS /ws/telemetry` on port **`8080`**.
 
 </details>
 
 <details>
-<summary><b>🚢 Step 13: Apply Only After Reviewing & Approving the Plan</b></summary>
+<summary><b>✅ Step 5: Verify ALB Endpoints, ASG Targets, SSM & Monitoring</b></summary>
 
-```bash
-terraform apply tfplan-prod
-rm -f tfplan-prod
-```
-
-*(Alternatively, `./scripts/provision.sh prod` runs Steps 8, 11, 12, prompts `yes/no`, applies, and prints outputs.)*
-
-</details>
-
-<details>
-<summary><b>✅ Step 14: Verify Deployed Application, ASG Instances & ALB Target Health</b></summary>
-
-Retrieve the live ALB DNS name and URL from Terraform outputs:
 ```bash
 ALB_DNS_NAME=$(terraform output -raw alb_dns_name)
-APP_URL=$(terraform output -raw app_url)
-echo "ALB DNS: ${ALB_DNS_NAME}"
-echo "App URL: ${APP_URL}"
-```
-
-Check both application endpoints:
-```bash
-curl -i "http://${ALB_DNS_NAME}/health"
+curl -i "http://${ALB_DNS_NAME}/health"   # Expected: HTTP 200 {"status": "UP", "service": "cloude-ops", ...}
 curl -i "http://${ALB_DNS_NAME}/info"
-```
-- **Expected `/health` response:** HTTP `200 OK` with JSON body `{"status": "UP", "service": "cloude-ops", ...}`.
-- **Expected `/info` response:** HTTP `200 OK` with JSON containing `service`, `environment` (`"prod"`), `hostname`, and UTC `timestamp`.
 
-Verify Auto Scaling instances and ALB target health using AWS CLI:
-```bash
+# Verify ASG instances
 ASG_NAME=$(terraform output -raw asg_name)
-
-# Check ASG instance lifecycle & health state
 aws autoscaling describe-auto-scaling-groups \
   --auto-scaling-group-names "${ASG_NAME}" \
-  --region ap-south-1 \
-  --profile "${AWS_PROFILE}" \
+  --region ap-south-1 --profile "${AWS_PROFILE}" \
   --query 'AutoScalingGroups[0].Instances[*].[InstanceId,AvailabilityZone,LifecycleState,HealthStatus]' \
   --output table
 
-# Retrieve Target Group ARN and verify targets are 'healthy'
-TG_ARN=$(aws elbv2 describe-target-groups \
-  --names "tf-multitier-prod-tg" \
-  --region ap-south-1 \
-  --profile "${AWS_PROFILE}" \
-  --query 'TargetGroups[0].TargetGroupArn' \
-  --output text)
+# Optional: connect via SSM Session Manager (no SSH port 22!)
+INSTANCE_ID=$(aws autoscaling describe-auto-scaling-groups \
+  --auto-scaling-group-names "${ASG_NAME}" \
+  --region ap-south-1 --profile "${AWS_PROFILE}" \
+  --query 'AutoScalingGroups[0].Instances[0].InstanceId' --output text)
+aws ssm start-session --target "${INSTANCE_ID}" --region ap-south-1 --profile "${AWS_PROFILE}"
+```
+- **CloudWatch Dashboard:** `terraform output -raw cloudwatch_dashboard_name`
+- **App Logs:** `terraform output -raw app_log_group_name` (`/aws/ec2/<prefix>-webapp`)
+- **VPC Flow Logs:** `/aws/vpc/<prefix>-flow-logs`
+- **SNS Alerts:** Recipient **must click "Confirm subscription"** in the AWS confirmation email before alerts deliver.
+- **HTTPS (Optional Later):** Request an ACM certificate in `ap-south-1`, point DNS to `alb_dns_name`, set `certificate_arn` in `envs/prod/terraform.tfvars`, and re-apply to enable TLS `443` + HTTP→HTTPS `301` redirect.
 
-aws elbv2 describe-target-health \
-  --target-group-arn "${TG_ARN}" \
-  --region ap-south-1 \
-  --profile "${AWS_PROFILE}" \
-  --query 'TargetHealthDescriptions[*].[Target.Id,Target.Port,TargetHealth.State]' \
-  --output table
+</details>
+
+<details>
+<summary><b>🧹 Step 6: Safe Cleanup (Stop Billing!)</b></summary>
+
+```bash
+# Destroys root infrastructure cleanly; keeps protected bootstrap S3 state bucket intact.
+./scripts/destroy.sh prod    # Type 'prod' when prompted
+```
+- **Do not** manually delete resources in the AWS Console (causes state drift).
+- If `force_destroy_buckets = false`, empty objects inside the S3 assets / ALB logs buckets first.
+- Verify no leftover VPC, ALB, NAT Gateway, ASG, EC2, or security group remains in `ap-south-1`.
+- Never delete the `bootstrap/` S3 state bucket while any environment is still using it.
+
+</details>
+
+---
+
+### 3.3 Azure Deployment Guide (`dev` & `prod` — Porting Equivalent)
+
+<details open>
+<summary><b>🔐 Step 1: Generate Azure Service Principal / Credentials & Set Up on Local Laptop</b></summary>
+
+1. Install Azure CLI (`az`) on your laptop and log in interactively:
+   ```bash
+   az version
+   az login
+   SUB_ID=$(az account show --query id -o tsv)
+   echo "Subscription ID: ${SUB_ID}"
+   ```
+2. Create a **Service Principal** with least-privilege access (never commit these credentials to Git):
+   ```bash
+   az ad sp create-for-rbac \
+     --name "cloude-ops-terraform-sp" \
+     --role="Contributor" \
+     --scopes="/subscriptions/${SUB_ID}"
+   ```
+   *(For read-only `cloude-ops` telemetry mode only, use `--role="Reader"` and also assign `"Cost Management Reader"`.)*
+3. Configure the returned values on your local laptop (in your shell profile or an untracked `.env` file outside Git):
+   ```bash
+   export ARM_CLIENT_ID="<appId>"
+   export ARM_CLIENT_SECRET="<password>"
+   export ARM_TENANT_ID="<tenant>"
+   export ARM_SUBSCRIPTION_ID="${SUB_ID}"
+
+   # Verify identity works
+   az account show --output table
+   ```
+4. **SSH Key Pair?** Prefer **Azure Bastion / VM Run Command** (no public SSH port `22`). If SSH is required in a lab, generate outside Git via `ssh-keygen -t ed25519 -f ~/.ssh/azure_cloude_ops`.
+
+</details>
+
+<details>
+<summary><b>🪣 Step 2: Bootstrap Azure Blob Remote State Storage (One-Time)</b></summary>
+
+```bash
+export AZ_STATE_RG="cloude-ops-tfstate-rg"
+export AZ_LOCATION="centralindia"
+export AZ_STORAGE_ACCT="cloudeopstfstate$RANDOM"   # globally unique, lowercase, 3-24 chars
+export AZ_CONTAINER="tfstate"
+
+az group create --name "${AZ_STATE_RG}" --location "${AZ_LOCATION}"
+
+az storage account create \
+  --name "${AZ_STORAGE_ACCT}" \
+  --resource-group "${AZ_STATE_RG}" \
+  --location "${AZ_LOCATION}" \
+  --sku Standard_LRS \
+  --encryption-services blob \
+  --min-tls-version TLS1_2 \
+  --allow-blob-public-access false
+
+az storage account blob-service-properties update \
+  --account-name "${AZ_STORAGE_ACCT}" \
+  --resource-group "${AZ_STATE_RG}" \
+  --enable-versioning true
+
+az storage container create \
+  --name "${AZ_CONTAINER}" \
+  --account-name "${AZ_STORAGE_ACCT}" \
+  --auth-mode login
 ```
 
 </details>
 
 <details>
-<summary><b>📊 Monitoring & Notification Verification (CloudWatch & SNS)</b></summary>
+<summary><b>⚙️ Step 3: Configure Provider, Backend & Environment Files</b></summary>
 
-- **CloudWatch Dashboard:** Retrieve the name with `terraform output -raw cloudwatch_dashboard_name` (default: `tf-multitier-prod-overview`) and open **AWS Console → CloudWatch → Dashboards** in `ap-south-1`. It displays ALB request count & target 5XX errors, healthy vs. unhealthy hosts, and ASG average CPU utilization.
-- **Application Logs:** Retrieve the log group with `terraform output -raw app_log_group_name` (`/aws/ec2/tf-multitier-prod-webapp`). Tail recent events via:
-  ```bash
-  aws logs describe-log-streams \
-    --log-group-name "$(terraform output -raw app_log_group_name)" \
-    --region ap-south-1 \
-    --profile "${AWS_PROFILE}"
-  ```
-- **VPC Flow Logs:** Stored in `/aws/vpc/tf-multitier-prod-flow-logs` (30-day retention, `traffic_type = "ALL"`). Inspect them in **CloudWatch → Log groups** or via `aws logs tail /aws/vpc/tf-multitier-prod-flow-logs --region ap-south-1 --profile "${AWS_PROFILE}"`.
-- **CloudWatch Alarms (3):**
-  1. `<prefix>-alb-5xx-high` — Triggers when ALB `HTTPCode_ELB_5XX_Count` is `>= 5` for 2 consecutive 60-second periods.
-  2. `<prefix>-unhealthy-targets` — Triggers when `UnHealthyHostCount` is `>= 1` for 2 consecutive 60-second periods.
-  3. `<prefix>-asg-high-cpu` — Triggers when ASG average `CPUUtilization` exceeds `80%` for 5 consecutive 60-second periods.
-- **SNS Email Notifications:** When `alarm_email` is set, Terraform creates an SNS topic (`<prefix>-alerts`) and an email subscription. **Email delivery will not work until the recipient opens the AWS confirmation email and clicks "Confirm subscription".** Verify status (`Confirmed` vs. `PendingConfirmation`) in **SNS → Topics → Subscriptions**.
+1. Swap `hashicorp/aws` in `versions.tf` / `providers.tf` for `hashicorp/azurerm`:
+   ```hcl
+   terraform {
+     required_version = ">= 1.10.0"
+     required_providers {
+       azurerm = {
+         source  = "hashicorp/azurerm"
+         version = "~> 4.0"
+       }
+     }
+   }
+
+   provider "azurerm" {
+     features {}
+     subscription_id = var.subscription_id
+   }
+   ```
+2. Replace `backend "s3"` in `backend.tf` with Azure Blob remote state (native lease locking):
+   ```hcl
+   terraform {
+     backend "azurerm" {}
+   }
+   ```
+3. Create `envs/prod/backend.hcl` (gitignored):
+   ```hcl
+   resource_group_name  = "cloude-ops-tfstate-rg"
+   storage_account_name = "<YOUR_STORAGE_ACCOUNT_NAME>"
+   container_name       = "tfstate"
+   key                  = "prod/terraform.tfstate"
+   ```
+4. **Module Mapping (AWS → Azure):** `vpc` → **VNet + NAT Gateway**, `security-groups` → **NSG**, `iam` → **Managed Identity + RBAC**, `s3-assets` → **Blob Container**, `alb` → **Application Gateway**, `compute` → **VMSS**, `monitoring` → **Azure Monitor + Log Analytics**. The `app/` (`cloude-ops`) layer stays **100% unchanged**.
 
 </details>
 
 <details>
-<summary><b>🔒 HTTP Initial Testing & HTTPS / Custom Domain Configuration</b></summary>
+<summary><b>🚢 Step 4: Initialize, Plan & Apply Infrastructure</b></summary>
 
-- **Initial Deployment (HTTP-only):** When `certificate_arn = ""`, the ALB listens on port `80` using the AWS-generated DNS name (`<prefix>-alb-*.ap-south-1.elb.amazonaws.com`). **HTTP-only deployment is intended strictly for initial testing and must not be treated as a secure production website.**
-- **Enabling HTTPS Later (ACM + Custom Domain):**
-  1. Register or configure a custom domain name.
-  2. Request a public TLS certificate in **AWS Certificate Manager (ACM)** in region **`ap-south-1`** (must match the ALB region).
-  3. Complete domain ownership validation (DNS validation recommended).
-  4. Point your domain DNS record (e.g., Route 53 Alias or CNAME) to the ALB DNS name (`terraform output -raw alb_dns_name`).
-  5. Set `certificate_arn = "arn:aws:acm:ap-south-1:<ACCOUNT_ID>:certificate/<CERT_ID>"` in `envs/prod/terraform.tfvars`.
-  6. Run `terraform plan -var-file=envs/prod/terraform.tfvars -out=tfplan-prod` and review changes (adds port `443` HTTPS listener with `ELBSecurityPolicy-TLS13-1-2-2021-06`, opens port `443` on ALB SG, and changes HTTP `:80` to a `301` redirect to HTTPS).
-  7. Run `terraform apply tfplan-prod`.
-  8. Verify HTTPS and HTTP-to-HTTPS redirection with `curl -I http://<your-domain>/health` (expect `301`) and `curl -i https://<your-domain>/health` (expect `200`).
-
-</details>
-
-<details>
-<summary><b>🧹 Complete Production Cleanup (Safe Teardown & State Bucket Retention)</b></summary>
-
-> **Important:**
-> - **Root vs. Bootstrap State:** Production infrastructure is managed by the root Terraform configuration. The S3 state bucket created by `bootstrap/main.tf` is **separate** and has `prevent_destroy = true`. Running root `terraform destroy` **does not** delete the bootstrap state bucket.
-> - **Retain the State Bucket:** Keep the bootstrap S3 state bucket so future Terraform deployments, plans, and audits continue working.
-> - **Do not manually delete AWS resources in the console** — manual deletions cause state drift and break clean teardown. Always inspect `terraform state` and the destroy plan output.
-
-1. **Destroy the production environment:**
-   ```bash
-   export AWS_PROFILE="<YOUR_AWS_PROFILE>"
-   terraform init -reconfigure -backend-config=envs/prod/backend.hcl
-   terraform state list
-   ./scripts/destroy.sh prod
-   # Type 'prod' when prompted after reviewing the destroy plan.
-   ```
-   *(If `force_destroy_buckets = false` and objects exist inside the S3 assets or ALB logs bucket, empty or archive those objects first before re-running `terraform destroy`.)*
-2. **Verify production resources are removed:**
-   ```bash
-   # Check VPCs, ALBs, ASGs, NAT Gateways, EC2 instances, SGs, and assets bucket
-   aws ec2 describe-vpcs --region ap-south-1 --profile "${AWS_PROFILE}" \
-     --filters "Name=tag:Environment,Values=prod" "Name=tag:Project,Values=tf-multitier"
-   aws elbv2 describe-load-balancers --region ap-south-1 --profile "${AWS_PROFILE}" \
-     --query 'LoadBalancers[?starts_with(LoadBalancerName, `tf-multitier-prod`)].LoadBalancerName'
-   aws autoscaling describe-auto-scaling-groups --region ap-south-1 --profile "${AWS_PROFILE}" \
-     --query 'AutoScalingGroups[?AutoScalingGroupName==`tf-multitier-prod-asg`].AutoScalingGroupName'
-   aws ec2 describe-nat-gateways --region ap-south-1 --profile "${AWS_PROFILE}" \
-     --filter "Name=tag:Environment,Values=prod" "Name=state,Values=available,pending"
-   aws ec2 describe-instances --region ap-south-1 --profile "${AWS_PROFILE}" \
-     --filters "Name=tag:Environment,Values=prod" "Name=instance-state-name,Values=pending,running,stopping,stopped"
-   aws ec2 describe-security-groups --region ap-south-1 --profile "${AWS_PROFILE}" \
-     --filters "Name=tag:Environment,Values=prod" "Name=tag:Project,Values=tf-multitier"
-   aws s3api list-buckets --profile "${AWS_PROFILE}" \
-     --query 'Buckets[?starts_with(Name, `tf-multitier-prod-assets`)].Name'
-   ```
-3. **Optional — Deleting the Bootstrap S3 State Bucket (Only After Root Destroy):**
-   - **Never delete the remote state bucket while any environment is still deployed or using it.**
-   - Only after confirming all environments are destroyed and backing up any needed state history:
-     1. Temporarily change `prevent_destroy = true` to `false` in `bootstrap/main.tf` (locally, without committing if you want to keep protection).
-     2. Empty all object versions and delete markers from `<YOUR_UNIQUE_TFSTATE_BUCKET>`.
-     3. Run `terraform destroy -var="state_bucket_name=<YOUR_UNIQUE_TFSTATE_BUCKET>" -var="aws_region=ap-south-1"` inside `bootstrap/`.
-
-</details>
-
----
-
-## 6. How to Generate Credentials & Keys (AWS, Azure & GCP)
-
-> **Security Rule:** **Never hardcode or commit keys/secrets into Git.** The repo's `.gitignore` already blocks `.env`, `*.tfvars`, `backend.hcl`, `credentials.json`, `*.pem`, and `*.key`. Prefer short-lived **SSO / IAM Role / OIDC** authentication whenever possible.
-
-### 6.1 AWS (Used by This Repository)
-- **Preferred (SSO / Temporary Credentials):**
-  ```bash
-  aws configure sso
-  aws sso login
-  aws sts get-caller-identity
-  ```
-- **Alternative (IAM User Access Key — for personal lab accounts):**
-  1. AWS Console → **IAM** → **Users** → select user → **Security credentials** → **Create access key** → choose *Command Line Interface (CLI)*.
-  2. Configure locally (saved outside the repo at `~/.aws/credentials`):
-     ```bash
-     aws configure
-     # Enter AWS Access Key ID, Secret Access Key, region (ap-south-1), output (json)
-     ```
-  3. Or export temporarily in your terminal session:
-     ```bash
-     export AWS_ACCESS_KEY_ID="YOUR_ACCESS_KEY_ID"
-     export AWS_SECRET_ACCESS_KEY="YOUR_SECRET_ACCESS_KEY"
-     export AWS_DEFAULT_REGION="ap-south-1"
-     ```
-- **SSH Key Pair?** **Not required.** This architecture disables SSH port `22` and uses **AWS SSM Session Manager** via the EC2 IAM Instance Profile.
-
-### 6.2 Azure (If Porting to Azure)
-- **Preferred (Interactive CLI Login):**
-  ```bash
-  az login
-  az account show
-  ```
-- **Alternative (Service Principal Key for Terraform Automation):**
-  1. Generate a Service Principal scoped to your subscription:
-     ```bash
-     az ad sp create-for-rbac \
-       --name "terraform-multitier-sp" \
-       --role="Contributor" \
-       --scopes="/subscriptions/<SUBSCRIPTION_ID>"
-     ```
-  2. Export the returned values as environment variables (do **not** put them in `.tf` files):
-     ```bash
-     export ARM_CLIENT_ID="<appId>"
-     export ARM_CLIENT_SECRET="<password>"
-     export ARM_TENANT_ID="<tenant>"
-     export ARM_SUBSCRIPTION_ID="<SUBSCRIPTION_ID>"
-     ```
-  3. **VM Access Key:** Use **Azure Bastion / Run Command** or generate an SSH key with `ssh-keygen -t ed25519` (never commit the private key).
-
-### 6.3 GCP (If Porting to GCP)
-- **Preferred (Application Default Credentials — No Key File Needed):**
-  ```bash
-  gcloud auth application-default login
-  gcloud config set project <PROJECT_ID>
-  ```
-- **Alternative (Service Account JSON Key):**
-  1. Create a service account, grant roles, and download the JSON key file (kept outside the repo or saved as gitignored `credentials.json`):
-     ```bash
-     gcloud iam service-accounts create terraform-deployer --display-name="Terraform Deployer"
-     gcloud projects add-iam-policy-binding <PROJECT_ID> \
-       --member="serviceAccount:terraform-deployer@<PROJECT_ID>.iam.gserviceaccount.com" \
-       --role="roles/editor"
-     gcloud iam service-accounts keys create ~/.config/gcp/terraform-key.json \
-       --iam-account="terraform-deployer@<PROJECT_ID>.iam.gserviceaccount.com"
-     ```
-  2. Point Terraform to the key file via environment variable:
-     ```bash
-     export GOOGLE_APPLICATION_CREDENTIALS="$HOME/.config/gcp/terraform-key.json"
-     ```
-  3. **VM Access Key:** Use **Identity-Aware Proxy (IAP)** (`gcloud compute ssh --tunnel-through-iap`) instead of exposing SSH port `22`.
-
----
-
-## 7. Free Tier Compatibility & Cost Breakdown (AWS, Azure & GCP)
-
-> **Important Cost Notice:** **The complete AWS production architecture (`envs/prod/`) is NOT free.** Even on accounts eligible for AWS Free Tier, multiple resources in this project incur hourly, storage, request, or data-transfer charges. Deploy cloud resources only when required and run `terraform destroy` immediately after lab testing.
-
-### 7.1 AWS (`ap-south-1` — Exact Resource Inventory from `envs/dev/` & `envs/prod/`)
-
-| Module / Resource | `envs/dev` (lab defaults) | `envs/prod` (HA defaults) | Billing / Free Tier Notes |
-| --- | --- | --- | --- |
-| **EC2 Compute** (`modules/compute/`) | `1 × t3.micro` (`min=1, desired=1, max=2`) | `2 × t3.small` (`min=2, desired=2, max=6`) | `t3.small` is **billed**; `t3.micro`/`t2.micro` may qualify for Free Tier allowances depending on account eligibility and region |
-| **EBS Root Volume** (`modules/compute/`) | `1 × 20 GB gp3` encrypted | `2 × 20 GB gp3` encrypted | **Billed** beyond applicable Free Tier EBS allowance |
-| **Application Load Balancer** (`modules/alb/`) | `1 × ALB` (HTTP `:80`, optional HTTPS `:443`) | `1 × ALB` (optional ACM TLS redirect) | **Billed** (hourly + LCU usage; not covered as unlimited Free Tier) |
-| **NAT Gateway + EIP** (`modules/vpc/`) | **Disabled** (`enable_nat_gateway = false`) | `1 × NAT Gateway + 1 × EIP` (`true`) | **Billed** (hourly + per-GB data processing) |
-| **VPC, Subnets, IGW, Route Tables, SGs** | `1 VPC`, `2 public` + `2 private` subnets, `1 IGW`, `2 SGs` | Same topology (`10.20.0.0/16`) | No hourly fee for base VPC/subnet/IGW/SG objects; **data transfer charges may still apply** |
-| **S3 Buckets** (`modules/s3-assets/`, `bootstrap/`) | `1` assets bucket + `1` state bucket | `1` assets bucket + `1` state bucket | **Billed** for storage and requests beyond applicable Free Tier allowances |
-| **IAM Roles & SSM Session Manager** (`modules/iam/`) | `1` EC2 role + `1` Flow Logs role | Same | No charge for IAM roles or standard SSM Session Manager |
-| **CloudWatch & SNS** (`main.tf`, `vpc/`, `monitoring/`) | `2` log groups (7-day), `3` alarms, `1` dashboard, `0` SNS | `2` log groups (30-day), `3` alarms, `1` dashboard, `1` SNS | **Billed** for log ingestion/storage, custom metrics, alarms, and SNS notifications beyond applicable allowances |
-
-- **Chargeable Production Resources to Watch:** Application Load Balancer, NAT Gateway + data processing, `t3.small` EC2 instances, EBS storage, CloudWatch logs/metrics/alarms beyond allowances, data transfer, and S3 storage/requests.
-- **Cost Control Recommendation:** Deploy only when needed, verify your exact regional pricing in the AWS Pricing Calculator before running `terraform apply`, keep `enable_nat_gateway = false` in `dev` for learning, and destroy chargeable resources immediately after lab testing with `./scripts/destroy.sh <env>`.
-
-### 7.2 Azure (Equivalent Architecture Cost & Free Tier)
-
-| Component | `dev` Equivalent | Free Tier / Billing Notes |
-| --- | --- | --- |
-| **VM / VMSS** | `1 × B1s` (Linux) | May qualify for limited Free Tier hours; larger SKUs are billed |
-| **OS Disk** | `1 × 30 GB Standard SSD` | Billed beyond applicable Free Tier disk allowances |
-| **Azure Application Gateway (L7)** | `1 × Basic/Standard_v2` | **Billed** (hourly + capacity units; not Free Tier) |
-| **NAT Gateway** | Disabled in `dev` | **Billed** when enabled (hourly + data processing) |
-| **VNet, Subnets, NSG, Managed Identity** | `1 VNet`, `2+2` subnets | No base hourly fee; data transfer may apply |
-| **Blob Storage** (assets + TF state) | `2` private containers | Billed for storage and requests beyond applicable allowances |
-| **Azure Monitor / Log Analytics** | Basic logs & alerts | Billed beyond applicable ingestion/retention allowances |
-
-- **Cost Control Recommendation:** Check current Azure regional pricing, keep NAT disabled in `dev`, and run `terraform destroy` immediately after testing.
-
-### 7.3 GCP (Equivalent Architecture Cost & Free Tier)
-
-| Component | `dev` Equivalent | Free Tier / Billing Notes |
-| --- | --- | --- |
-| **Compute Engine / MIG** | `1 × e2-micro` (eligible US regions) | May qualify for limited Always Free allowance in eligible regions; other regions/SKUs are billed |
-| **Boot Disk** | `1 × 20 GB Standard PD` | Billed beyond applicable Free Tier allowances |
-| **External Application Load Balancer** | `1 × Global Forwarding Rule` | **Billed** (forwarding rule + data processing; not Free Tier) |
-| **Cloud NAT** | Disabled in `dev` | **Billed** when enabled (hourly + data processing) |
-| **VPC, Subnets, Firewall Rules, IAM, IAP** | `1 VPC`, `2+2` subnets | No base hourly fee; egress/data transfer may apply |
-| **Cloud Storage (GCS)** (assets + TF state) | `2` private buckets | Billed for storage and operations beyond applicable allowances |
-| **Cloud Monitoring & Logging** | Basic logs & alerts | Billed beyond applicable monthly ingestion allowances |
-
-- **Cost Control Recommendation:** Check current GCP regional pricing, disable Cloud NAT in `dev`, and run `terraform destroy` immediately after testing.
-
----
-
-## 8. Multi-Cloud Portability Guide — Where to Modify for Azure / GCP
-
-Terraform's **HCL syntax, variables, outputs, and modular structure** work across AWS, Azure, and GCP. However, **AWS provider resources (`aws_*`) will not run unchanged on Azure or GCP**. Below are the exact files and modules you must modify to deploy on another cloud platform:
-
-| File / Directory | What Must Change | Azure Equivalent | GCP Equivalent |
-| --- | --- | --- | --- |
-| `versions.tf` & `providers.tf` | Swap `hashicorp/aws` provider block | `hashicorp/azurerm` (`features {}`) | `hashicorp/google` (`project`, `region`) |
-| `backend.tf` & `bootstrap/` | Replace S3 remote state + `use_lockfile = true` | `backend "azurerm"` (Azure Blob Storage container; native lease locking) | `backend "gcs"` (Google Cloud Storage bucket; native locking) |
-| `modules/vpc/` | Replace VPC, subnets, IGW, NAT, Flow Logs | Virtual Network (VNet), Subnets, NAT Gateway, NSG Flow Logs | VPC Network, Subnets, Cloud Router + Cloud NAT, VPC Flow Logs |
-| `modules/security-groups/` | Replace SG-to-SG rules (no SSH port `22`) | Network Security Groups (NSGs) / Application Security Groups (ASGs) | VPC Firewall Rules (service account or network tag targeting) |
-| `modules/iam/` | Replace IAM role, instance profile, SSM | Managed Identity + RBAC + Azure Bastion / Run Command | Service Account + IAM Bindings + Identity-Aware Proxy (IAP) |
-| `modules/s3-assets/` | Replace private encrypted versioned bucket | Azure Storage Account + private Blob Container | Cloud Storage (GCS) Bucket with uniform bucket-level access |
-| `modules/alb/` | Replace ALB, Target Group, listeners | Azure Application Gateway (L7) + Backend Pool | Global External Application Load Balancer + Backend Service |
-| `modules/compute/` | Replace Launch Template, ASG, `user_data` | Virtual Machine Scale Set (VMSS) + `custom_data` | Managed Instance Group (MIG) + Instance Template + startup script |
-| `modules/monitoring/` | Replace CloudWatch logs, alarms, dashboard, SNS | Azure Monitor + Log Analytics + Action Groups | Cloud Monitoring + Cloud Logging + Alerting Policies |
-| `envs/*/backend.hcl.example` & `terraform.tfvars.example` | Update backend config keys, regions, VM SKUs | Subscription/resource group, `Standard_B1s`, Blob backend keys | Project ID, `e2-micro`, GCS backend keys |
-| `app/` (`server.py`, `Dockerfile`, `docker-compose.yml`) | **No code changes required** (100% cloud-agnostic!) | Same container/app; only update `APP_ENV`/`APP_MESSAGE` (or future SDK calls for Blob Storage) | Same container/app; only update `APP_ENV`/`APP_MESSAGE` (or future SDK calls for GCS) |
-
----
-
-## 9. Understanding Terraform Code & Execution Flow
-
-![Terraform Code and Execution Flow](docs/terraform-code-flow.png)
-
-Use this ordered walkthrough to read and understand the Terraform codebase from start to finish:
-
-### Phase A: Configuration & Code Reading Order
-1. **Core Setup (`versions.tf`, `providers.tf`, `backend.tf`):**
-   - `versions.tf` pins Terraform `>= 1.10.0` and the `hashicorp/aws` provider (`~> 5.80`).
-   - `providers.tf` configures the AWS region and `default_tags` applied automatically to supported resources.
-   - `backend.tf` enables encrypted S3 remote state with native lockfiles (`use_lockfile = true`).
-2. **Inputs & Computed Values (`variables.tf`, `locals.tf`, `envs/<env>/terraform.tfvars`):**
-   - `variables.tf` declares all configurable inputs (`vpc_cidr`, `instance_type`, `enable_nat_gateway`, etc.) and validation rules.
-   - `envs/dev/terraform.tfvars` (or `prod`) supplies the actual environment values.
-   - `locals.tf` computes reusable values (`name_prefix`, `compute_subnet_ids`, `assets_bucket_name`, `common_tags`).
-3. **Root Orchestrator (`main.tf`):**
-   - Creates the app CloudWatch Log Group and calls all 7 reusable modules under `modules/`.
-   - Wires outputs from upstream modules directly into inputs of downstream modules (forming an implicit dependency graph).
-4. **Outputs (`outputs.tf`):**
-   - Exposes key runtime values after `apply`: `vpc_id`, `public_subnet_ids`, `private_subnet_ids`, `alb_dns_name`, `app_url`, `asg_name`, `assets_bucket_name`, `app_log_group_name`, and `cloudwatch_dashboard_name`.
-
-### Module Dependency Graph (Creation Order Inside `main.tf`)
-```text
-aws_cloudwatch_log_group.app
-        │
-        ├──► vpc ──────────────► security-groups ──► alb ──────┐
-        │         │                                   │        ▼
-        │         └───────────────────────────────────┼──► compute ──► monitoring
-        │                                             │        ▲
-        └──► s3-assets ────────► iam ─────────────────┴────────┘
+```bash
+terraform init -reconfigure -backend-config=envs/prod/backend.hcl
+terraform fmt -check -recursive
+terraform validate
+terraform plan -var-file=envs/prod/terraform.tfvars -out=tfplan-azure-prod
+terraform apply tfplan-azure-prod && rm -f tfplan-azure-prod
 ```
-*(Independent resources like `vpc` and `s3-assets` are created in parallel; dependent modules wait until upstream outputs are ready.)*
 
-### Phase B: Terraform CLI Execution Lifecycle
-5. **`terraform init -reconfigure -backend-config=envs/<env>/backend.hcl`** — Downloads the `hashicorp/aws` provider plugin, initializes local modules, and connects to the S3 state backend.
-6. **`terraform validate` & `terraform plan -var-file=envs/<env>/terraform.tfvars`** — Checks syntax/types, acquires the S3 native lockfile (`.tflock`), compares desired HCL state against remote state + live AWS APIs, and outputs an execution diff.
-7. **`terraform apply`** — Creates/updates AWS resources in dependency order, writes updated state back to S3, releases the lockfile, and prints `outputs.tf` values.
-8. **`terraform destroy`** — Reverses the dependency graph to safely remove all environment resources (the `bootstrap/` state bucket remains protected via `prevent_destroy = true`).
+</details>
+
+<details>
+<summary><b>✅ Step 5: Verify App Endpoints, VMSS Nodes, Access & Monitoring</b></summary>
+
+```bash
+APP_GW_HOST=$(terraform output -raw app_url)
+curl -i "${APP_GW_HOST}/health"   # Expected: HTTP 200 {"status": "UP", "service": "cloude-ops", ...}
+curl -i "${APP_GW_HOST}/info"
+
+# List VMSS instances
+az vmss list-instances --resource-group <YOUR_APP_RG> --name <YOUR_VMSS_NAME> --output table
+
+# Check Application Gateway backend health
+az network application-gateway show-backend-health \
+  --resource-group <YOUR_APP_RG> --name <YOUR_APPGW_NAME> --output table
+
+# Passwordless command execution (no SSH port 22!)
+az vmss run-command invoke \
+  --resource-group <YOUR_APP_RG> --name <YOUR_VMSS_NAME> \
+  --instance-id 0 --command-id RunShellScript \
+  --scripts "curl -s http://127.0.0.1:8080/health"
+```
+- **Logs & Alerts:** Open **Azure Portal → Monitor → Log Analytics workspaces** and **Alerts → Action groups** (confirm any alert email subscription).
+
+</details>
+
+<details>
+<summary><b>🧹 Step 6: Safe Cleanup (Stop Billing!)</b></summary>
+
+```bash
+terraform init -reconfigure -backend-config=envs/prod/backend.hcl
+terraform destroy -var-file=envs/prod/terraform.tfvars
+
+# For Azure Container Apps / lab demos only:
+# az group delete --name cloude-ops-rg --yes --no-wait
+```
+- Keep the `cloude-ops-tfstate-rg` storage account until all environments using it are destroyed.
+
+</details>
+
+<details>
+<summary><b>🛠️ Step 7: Azure Troubleshooting Guide</b></summary>
+
+| Error / Symptom | Root Cause | Fix |
+| --- | --- | --- |
+| `Error: building AzureRM Client: please ensure you have installed Azure CLI / set ARM_*` | Missing or expired credentials | Re-run `az login` or verify `ARM_CLIENT_ID`, `ARM_CLIENT_SECRET`, `ARM_TENANT_ID`, `ARM_SUBSCRIPTION_ID` are exported |
+| `AuthorizationFailed: does not have authorization to perform action` | Service Principal lacks role scope | Assign `Contributor` (for Terraform deploy) or `Reader` + `Cost Management Reader` (for telemetry) on `/subscriptions/<SUB_ID>` |
+| `StorageAccountAlreadyTaken` | Azure storage account name is globally taken | Use a unique lowercase name (3–24 alphanumeric chars, no hyphens) |
+| `LeaseAlreadyPresent` on `terraform plan/apply` | Previous run crashed leaving a Blob state lock | Verify no teammate is running Terraform, then run `terraform force-unlock <LOCK_ID>` or break the blob lease in Azure Portal |
+| `App Gateway backend shows Unhealthy` | NSG blocks health probe or app not listening on `:8080` | Allow `AzureLoadBalancer` tag + port `8080` in NSG; verify app with `az vmss run-command invoke` |
+| `QuotaExceeded / SkuNotAvailable` | Region lacks `B1s`/`Standard_B2s` capacity | Switch `location` (e.g., `centralindia`, `eastus`, `westeurope`) or pick another available VM SKU |
+
+</details>
 
 ---
 
-## 10. Further Learning
+### 3.4 GCP Deployment Guide (`dev` & `prod` — Porting Equivalent)
 
+<details open>
+<summary><b>🔐 Step 1: Generate GCP Service Account Key / ADC & Set Up on Local Laptop</b></summary>
+
+1. Install Google Cloud SDK (`gcloud`) on your laptop and authenticate:
+   ```bash
+   gcloud version
+   gcloud auth login
+   gcloud config set project <YOUR_PROJECT_ID>
+   ```
+2. **Option A (Recommended — No JSON Key File Needed):**
+   ```bash
+   gcloud auth application-default login
+   gcloud auth application-default set-quota-project <YOUR_PROJECT_ID>
+   ```
+3. **Option B (Service Account JSON Key — For Automation / CI):**
+   ```bash
+   gcloud iam service-accounts create cloude-ops-deployer \
+     --display-name="cloude-ops Terraform Deployer"
+
+   gcloud projects add-iam-policy-binding <YOUR_PROJECT_ID> \
+     --member="serviceAccount:cloude-ops-deployer@<YOUR_PROJECT_ID>.iam.gserviceaccount.com" \
+     --role="roles/editor"
+
+   # Save key OUTSIDE your Git repository!
+   mkdir -p ~/.config/gcp
+   gcloud iam service-accounts keys create ~/.config/gcp/cloude-ops-key.json \
+     --iam-account="cloude-ops-deployer@<YOUR_PROJECT_ID>.iam.gserviceaccount.com"
+
+   export GOOGLE_APPLICATION_CREDENTIALS="$HOME/.config/gcp/cloude-ops-key.json"
+   ```
+   *(For read-only `cloude-ops` telemetry mode only, grant `roles/viewer` and `roles/billing.viewer` instead of `roles/editor`.)*
+4. Enable required GCP APIs once:
+   ```bash
+   gcloud services enable compute.googleapis.com storage.googleapis.com \
+     iam.googleapis.com logging.googleapis.com monitoring.googleapis.com \
+     iap.googleapis.com run.googleapis.com
+   ```
+
+</details>
+
+<details>
+<summary><b>🪣 Step 2: Bootstrap GCS Remote State Bucket (One-Time)</b></summary>
+
+```bash
+export GCP_PROJECT_ID="<YOUR_PROJECT_ID>"
+export GCP_REGION="asia-south1"
+export GCP_STATE_BUCKET="cloude-ops-tfstate-${GCP_PROJECT_ID}"
+
+gcloud storage buckets create "gs://${GCP_STATE_BUCKET}" \
+  --project="${GCP_PROJECT_ID}" \
+  --location="${GCP_REGION}" \
+  --uniform-bucket-level-access \
+  --public-access-prevention
+
+gcloud storage buckets update "gs://${GCP_STATE_BUCKET}" --versioning
+```
+
+</details>
+
+<details>
+<summary><b>⚙️ Step 3: Configure Provider, Backend & Environment Files</b></summary>
+
+1. Swap `hashicorp/aws` in `versions.tf` / `providers.tf` for `hashicorp/google`:
+   ```hcl
+   terraform {
+     required_version = ">= 1.10.0"
+     required_providers {
+       google = {
+         source  = "hashicorp/google"
+         version = "~> 6.0"
+       }
+     }
+   }
+
+   provider "google" {
+     project = var.gcp_project_id
+     region  = var.gcp_region
+   }
+   ```
+2. Replace `backend "s3"` in `backend.tf` with GCS remote state (native locking):
+   ```hcl
+   terraform {
+     backend "gcs" {}
+   }
+   ```
+3. Create `envs/prod/backend.hcl` (gitignored):
+   ```hcl
+   bucket = "cloude-ops-tfstate-<YOUR_PROJECT_ID>"
+   prefix = "prod/terraform"
+   ```
+4. **Module Mapping (AWS → GCP):** `vpc` → **VPC + Cloud Router/NAT**, `security-groups` → **VPC Firewall Rules**, `iam` → **Service Account + IAP**, `s3-assets` → **GCS Bucket**, `alb` → **Global External Application LB**, `compute` → **Managed Instance Group (MIG)**, `monitoring` → **Cloud Monitoring & Logging**. The `app/` (`cloude-ops`) layer deploys **100% unchanged**.
+
+</details>
+
+<details>
+<summary><b>🚢 Step 4: Initialize, Plan & Apply Infrastructure</b></summary>
+
+```bash
+terraform init -reconfigure -backend-config=envs/prod/backend.hcl
+terraform fmt -check -recursive
+terraform validate
+terraform plan -var-file=envs/prod/terraform.tfvars -out=tfplan-gcp-prod
+terraform apply tfplan-gcp-prod && rm -f tfplan-gcp-prod
+```
+
+</details>
+
+<details>
+<summary><b>✅ Step 5: Verify App Endpoints, MIG Instances, IAP Access & Monitoring</b></summary>
+
+```bash
+LB_URL=$(terraform output -raw app_url)
+curl -i "${LB_URL}/health"   # Expected: HTTP 200 {"status": "UP", "service": "cloude-ops", ...}
+curl -i "${LB_URL}/info"
+
+# Verify Managed Instance Group (MIG) instances
+gcloud compute instance-groups managed list-instances <YOUR_MIG_NAME> --region=asia-south1
+
+# Verify Load Balancer backend health
+gcloud compute backend-services get-health <YOUR_BACKEND_SERVICE> --global
+
+# Secure access via Identity-Aware Proxy (no public SSH port 22!)
+gcloud compute ssh <INSTANCE_NAME> --zone=asia-south1-a --tunnel-through-iap
+```
+- **Logs & Alerts:** Open **GCP Console → Logging → Logs Explorer** and **Monitoring → Dashboards / Alerting**.
+
+</details>
+
+<details>
+<summary><b>🧹 Step 6: Safe Cleanup (Stop Billing!)</b></summary>
+
+```bash
+terraform init -reconfigure -backend-config=envs/prod/backend.hcl
+terraform destroy -var-file=envs/prod/terraform.tfvars
+
+# For serverless Cloud Run deployments:
+# gcloud run services delete cloude-ops-backend --region=asia-south1
+# gcloud run services delete cloude-ops-frontend --region=asia-south1
+```
+- Retain `gs://cloude-ops-tfstate-<YOUR_PROJECT_ID>` until all environments using it are destroyed.
+
+</details>
+
+<details>
+<summary><b>🛠️ Step 7: GCP Troubleshooting Guide</b></summary>
+
+| Error / Symptom | Root Cause | Fix |
+| --- | --- | --- |
+| `Error: google: could not find default credentials` | ADC or `GOOGLE_APPLICATION_CREDENTIALS` not set | Run `gcloud auth application-default login` or export `GOOGLE_APPLICATION_CREDENTIALS="$HOME/.config/gcp/cloude-ops-key.json"` |
+| `API has not been used in project or is disabled` | Required GCP API not enabled | Run `gcloud services enable compute.googleapis.com storage.googleapis.com iam.googleapis.com logging.googleapis.com monitoring.googleapis.com` |
+| `PermissionDenied (403)` | Service account lacks IAM role | Grant `roles/editor` (deploy) or `roles/viewer` + `roles/billing.viewer` (telemetry) via `gcloud projects add-iam-policy-binding` |
+| `Error acquiring the state lock` | Interrupted Terraform run left `.tflock` in GCS | Confirm no active run exists, then run `terraform force-unlock <LOCK_ID>` |
+| `LB returns 502 / Unhealthy backends` | Firewall blocks Google health-check CIDRs | Allow TCP `8080` from `35.191.0.0/16` and `130.211.0.0/22` in VPC Firewall Rules |
+| `QUOTA_EXCEEDED` on `e2-micro` / CPUs | Project regional quota reached | Switch `region` or request a quota increase in **IAM & Admin → Quotas** |
+
+</details>
+
+---
+
+## 4. Multi-Cloud Cost & Free Tier Comparison
+
+> **Cost Notice:** The complete **AWS `prod` stack is NOT free** (ALB, NAT Gateway + data processing, `t3.small` EC2, EBS, KMS CMK, optional WAFv2, and CloudWatch beyond allowances incur charges). Always deploy only when needed and run `./scripts/destroy.sh <env>` immediately after testing.
+
+| Environment / Cloud | Free Tier Eligible Components | Billed Components | Indicative Monthly (24/7) |
+| --- | --- | --- | --- |
+| **Local (`docker compose` / `start.sh`)** | **100% Free** | None | **$0.00/mo** |
+| **AWS `dev` (low-cost lab)** | `1 × t3.micro` (750 hrs), 20 GB `gp3`, S3 (5 GB), Free S3 Endpoint, basic CloudWatch, VPC/IAM/SSM | **ALB** (~$0.025/hr + LCU); NAT/WAF/KMS are **disabled** | **~$18–$20/mo** *(destroy after lab to stay near $0)* |
+| **AWS `prod` (HA)** | Free S3 Endpoint, base VPC/IAM/SSM | **ALB**, **NAT Gateway** + data, `2 × t3.small`, 40 GB `gp3`, **KMS CMK** (~$1/mo), ALB logs, CloudWatch/SNS, optional **WAFv2** | **Billed** *(verify exact rates in AWS Pricing Calculator)* |
+| **Azure equivalent (`dev`)** | `B1s` (750 hrs), P6 disk, VNet/NSG, 5 GB Blob & Monitor | **Application Gateway** (or Basic LB), **NAT Gateway** (if enabled) | **~$18–$30/mo** *(if L7 App GW runs 24/7)* |
+| **GCP equivalent (`dev`)** | `e2-micro` (US regions), 30 GB PD, VPC/IAM/IAP, 5 GB GCS, 50 GB logs | **External App LB** (~$0.025/hr), **Cloud NAT** (if enabled) | **~$0–$20/mo** *(Cloud Run serverless stays near $0)* |
+
+**Top FinOps Tips:** Keep `enable_nat_gateway = false`, `enable_waf = false`, and `enable_kms_cmk = false` in `dev`; keep the **free S3 VPC Gateway Endpoint** (`enable_s3_endpoint = true`) enabled everywhere; and destroy cloud lab stacks immediately after demos.
+
+---
+
+## 5. Further Learning
 - [Architecture Deep Dive](docs/architecture.md)
 - [Remote State & Native S3 Locking Explained](docs/remote-state-locking.md)
 - [Troubleshooting Guide](docs/troubleshooting.md)

@@ -6,10 +6,13 @@ import random
 import socket
 import time
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from typing import Any, Dict, List, Literal, Optional
 
 from fastapi import FastAPI, Query, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, HTMLResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 CloudFilter = Literal["all", "aws", "gcp", "azure"]
@@ -571,3 +574,51 @@ async def ws_telemetry(ws: WebSocket) -> None:
             await asyncio.sleep(2)
     except WebSocketDisconnect:
         return
+
+
+# ---------------------------------------------------------------------------
+# Serve compiled React 18 SPA (frontend/dist) when bundled on EC2 or locally
+# ---------------------------------------------------------------------------
+STATIC_DIR = Path(
+    os.environ.get(
+        "STATIC_DIR",
+        str(Path(__file__).resolve().parent / "static"),
+    )
+)
+if not STATIC_DIR.exists():
+    alt_dist = Path(__file__).resolve().parent.parent / "frontend" / "dist"
+    if alt_dist.exists():
+        STATIC_DIR = alt_dist
+
+if (STATIC_DIR / "assets").exists():
+    app.mount("/assets", StaticFiles(directory=str(STATIC_DIR / "assets")), name="assets")
+
+
+@app.get("/", include_in_schema=False)
+async def serve_spa_root():
+    index_file = STATIC_DIR / "index.html"
+    if index_file.exists():
+        return FileResponse(str(index_file))
+    return HTMLResponse(
+        content=(
+            "<html><body style='background:#060913;color:#e2e8f0;font-family:sans-serif;margin:2rem'>"
+            "<h1>cloude-ops Multi-Cloud Command Center</h1>"
+            "<p>Frontend bundle not found. Run <code>./scripts/build-and-upload.sh</code>.</p>"
+            "<p><a style='color:#22d3ee' href='/health'>/health</a> | "
+            "<a style='color:#22d3ee' href='/info'>/info</a></p></body></html>"
+        ),
+        status_code=200,
+    )
+
+
+@app.get("/{full_path:path}", include_in_schema=False)
+async def serve_spa_fallback(full_path: str):
+    if full_path.startswith(("api/", "ws/", "docs", "openapi.json", "redoc")):
+        return HTMLResponse(content="Not Found", status_code=404)
+    candidate = STATIC_DIR / full_path
+    if candidate.is_file() and STATIC_DIR in candidate.resolve().parents:
+        return FileResponse(str(candidate))
+    index_file = STATIC_DIR / "index.html"
+    if index_file.exists():
+        return FileResponse(str(index_file))
+    return HTMLResponse(content="Not Found", status_code=404)
