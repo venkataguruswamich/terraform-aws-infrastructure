@@ -296,6 +296,8 @@ aws sso login --profile "${AWS_PROFILE}"   # omit if using an IAM profile/keys
 
 ```bash
 aws sts get-caller-identity --profile "${AWS_PROFILE}"
+export AWS_PROFILE="terraform-proc"
+aws sts get-caller-identity
 ```
 
 Confirm the returned account and role match your target production account before continuing.
