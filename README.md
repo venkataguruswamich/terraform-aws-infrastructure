@@ -55,12 +55,9 @@ terraform-aws-infrastructure/
 │       ├── nginx.conf                          # Serves SPA & proxies /health, /info, /api/, /ws/ to backend
 │       └── src/                                # App, api.ts, types.ts, 5 UI components & 5 dashboard views
 ├── scripts/
-│   ├── bootstrap-state.sh                      # Bootstraps encrypted S3 remote state bucket once
-│   ├── build-and-upload.sh                     # Builds React dist/ + packages FastAPI & uploads to S3 assets bucket
-│   ├── validate.sh                             # Runs backend tests, fmt, validate & optional tflint
-│   ├── security-scan.sh                        # Runs Gitleaks, Trivy & Checkov locally
-│   ├── provision.sh                            # Runs init, fmt, validate, plan, confirmation prompt & apply
-│   └── destroy.sh                              # Safely tears down an environment (preserves bootstrap bucket)
+│   ├── check.sh                                # Unified validation & security (tests, fmt, validate, tflint, gitleaks, trivy, checkov)
+│   ├── deploy.sh                               # Auto-bootstrap state, plan/apply & build/upload cloude-ops bundle to S3
+│   └── destroy.sh                              # Empties versioned S3 assets/logs buckets & destroys env (protects bootstrap)
 ├── .github/workflows/
 │   ├── terraform-ci.yml                        # PR/push CI: tests, fmt, validate, TFLint, Gitleaks, Checkov, Trivy
 │   └── terraform-plan-oidc.yml.example         # Passwordless OIDC terraform plan & daily drift detection template
@@ -85,8 +82,8 @@ terraform-aws-infrastructure/
 ![Terraform Code and Execution Flow](docs/terraform-code-flow.png)
 
 1. **Bootstrap (`bootstrap/main.tf`):** Create the encrypted, versioned S3 remote state bucket once per AWS account (`prevent_destroy = true`).
-2. **Validate & Scan (`scripts/validate.sh`, `scripts/security-scan.sh`):** Run `app/backend/` tests, `terraform fmt`, `terraform validate`, `TFLint`, `Gitleaks`, `Checkov`, and `Trivy` before touching AWS.
-3. **Provision (`scripts/provision.sh <env>`):** Initializes the S3 backend (`use_lockfile = true`), builds the execution plan, prompts for approval, and creates all 8 modules in dependency order (`vpc` / `s3-assets` / `kms` → `security-groups` / `iam` → `alb` → `compute` → `monitoring`).
+2. **Validate & Scan (`./scripts/check.sh`):** Run `app/backend/` tests, `terraform fmt`, `terraform validate`, `TFLint`, `Gitleaks`, `Trivy`, and `Checkov` in one command before touching AWS.
+3. **Deploy (`./scripts/deploy.sh <env>`):** Auto-bootstraps the S3 state bucket if missing (`use_lockfile = true`), runs `init`/`plan`/`apply` with confirmation, and builds & uploads the `cloude-ops` React + FastAPI bundle to the S3 assets bucket.
 4. **Serve & Observe (`cloude-ops` on `:8080`):** The public ALB routes HTTP/HTTPS traffic to private EC2 instances on port `8080` (SG-chained, zero SSH port `22`). The `cloude-ops` FastAPI backend exposes `/health`, `/info`, `/api/*`, and `WS /ws/telemetry`, aggregating AWS (`boto3`), Azure, and GCP metrics into one UI.
 5. **Teardown (`scripts/destroy.sh <env>`):** Reverses the dependency graph to destroy all chargeable environment resources cleanly while keeping the protected `bootstrap/` S3 state bucket intact.
 
@@ -135,11 +132,10 @@ DEMO_MODE=true ./app/start.sh
 </details>
 
 <details>
-<summary><b>🛡️ Option C: Local Validation & Security Scans</b></summary>
+<summary><b>🛡️ Option C: Local Validation & Security Scans (<code>./scripts/check.sh</code>)</b></summary>
 
 ```bash
-./scripts/validate.sh       # Runs app/backend tests, fmt, validate (root & bootstrap) & optional tflint
-./scripts/security-scan.sh  # Runs gitleaks, trivy & checkov (if installed)
+./scripts/check.sh   # Runs backend tests, fmt, validate (root & bootstrap), tflint, gitleaks, trivy & checkov
 ```
 
 </details>
@@ -168,18 +164,7 @@ aws sts get-caller-identity --profile "${AWS_PROFILE}"
 </details>
 
 <details>
-<summary><b>🪣 Step 2: Bootstrap the Remote State S3 Bucket (One-Time)</b></summary>
-
-```bash
-./scripts/bootstrap-state.sh <YOUR_UNIQUE_TFSTATE_BUCKET> ap-south-1
-```
-
-Creates the versioned, AES256-encrypted, TLS-only state bucket with lifecycle cleanup and `prevent_destroy = true`.
-
-</details>
-
-<details>
-<summary><b>⚙️ Step 3: Configure Environment Files (<code>dev</code> or <code>prod</code>)</b></summary>
+<summary><b>🪣 Step 2: Configure Environment Files (<code>dev</code> or <code>prod</code>)</b></summary>
 
 ```bash
 # For dev (low-cost lab — NAT/WAF/KMS off, t3.micro, 1-2 nodes):
@@ -197,28 +182,21 @@ cp envs/prod/terraform.tfvars.example envs/prod/terraform.tfvars
 #   - For prod, set alarm_email = "<YOUR_ALERT_EMAIL>"
 ```
 
+*(You do not need a separate bootstrap step — `./scripts/deploy.sh` automatically checks if `<YOUR_UNIQUE_TFSTATE_BUCKET>` exists and bootstraps it via `bootstrap/` if missing.)*
+
 </details>
 
 <details>
-<summary><b>🚢 Step 4: Initialize, Plan & Apply Infrastructure</b></summary>
+<summary><b>🚢 Step 3: Deploy Infrastructure & App Bundle (<code>./scripts/deploy.sh</code>)</b></summary>
 
 ```bash
-# Wrapper script runs: init -reconfigure -> fmt -check -> validate -> plan -> confirm (yes/no) -> apply
-./scripts/provision.sh prod     # or: ./scripts/provision.sh dev
+# Auto-bootstraps S3 state bucket (if missing), runs init -> fmt -> validate -> plan -> confirm -> apply,
+# then builds the React 18 frontend + packages FastAPI backend and uploads to S3 assets bucket!
+./scripts/deploy.sh prod     # or: ./scripts/deploy.sh dev
 ```
 
-Or run manually:
+*(To refresh running EC2 instances immediately after uploading a new bundle:)*
 ```bash
-terraform init -reconfigure -backend-config=envs/prod/backend.hcl
-terraform fmt -check -recursive
-terraform validate
-terraform plan -var-file=envs/prod/terraform.tfvars -out=tfplan-prod
-terraform apply tfplan-prod && rm -f tfplan-prod
-
-# Build React 18 frontend + package FastAPI backend & upload to private S3 assets bucket
-./scripts/build-and-upload.sh "$(terraform output -raw assets_bucket_name)" "${AWS_PROFILE}" ap-south-1
-
-# Trigger a rolling ASG refresh so every EC2 instance boots the full cloude-ops dashboard on :8080
 aws autoscaling start-instance-refresh \
   --auto-scaling-group-name "$(terraform output -raw asg_name)" \
   --region ap-south-1 --profile "${AWS_PROFILE}" \
@@ -230,7 +208,7 @@ aws autoscaling start-instance-refresh \
 </details>
 
 <details>
-<summary><b>✅ Step 5: Verify ALB Endpoints, ASG Targets, SSM & Monitoring</b></summary>
+<summary><b>✅ Step 4: Verify ALB Endpoints, ASG Targets, SSM & Monitoring</b></summary>
 
 ```bash
 ALB_DNS_NAME=$(terraform output -raw alb_dns_name)
@@ -261,14 +239,15 @@ aws ssm start-session --target "${INSTANCE_ID}" --region ap-south-1 --profile "$
 </details>
 
 <details>
-<summary><b>🧹 Step 6: Safe Cleanup (Stop Billing!)</b></summary>
+<summary><b>🧹 Step 5: Safe Cleanup (<code>./scripts/destroy.sh</code> — Stop Billing!)</b></summary>
 
 ```bash
-# Destroys root infrastructure cleanly; keeps protected bootstrap S3 state bucket intact.
+# Automatically empties versioned S3 assets/ALB-logs buckets & destroys root infrastructure.
+# Keeps protected bootstrap/ S3 state bucket intact.
 ./scripts/destroy.sh prod    # Type 'prod' when prompted
 ```
 - **Do not** manually delete resources in the AWS Console (causes state drift).
-- If `force_destroy_buckets = false`, empty objects inside the S3 assets / ALB logs buckets first.
+- Versioned object cleanup in `s3-assets` and `alb-logs` runs automatically before `terraform destroy`.
 - Verify no leftover VPC, ALB, NAT Gateway, ASG, EC2, or security group remains in `ap-south-1`.
 - Never delete the `bootstrap/` S3 state bucket while any environment is still using it.
 
@@ -419,7 +398,7 @@ az vmss run-command invoke \
 </details>
 
 <details>
-<summary><b>🧹 Step 6: Safe Cleanup (Stop Billing!)</b></summary>
+<summary><b>🧹 Step 5: Safe Cleanup (<code>./scripts/destroy.sh</code> — Stop Billing!)</b></summary>
 
 ```bash
 terraform init -reconfigure -backend-config=envs/prod/backend.hcl
@@ -579,7 +558,7 @@ gcloud compute ssh <INSTANCE_NAME> --zone=asia-south1-a --tunnel-through-iap
 </details>
 
 <details>
-<summary><b>🧹 Step 6: Safe Cleanup (Stop Billing!)</b></summary>
+<summary><b>🧹 Step 5: Safe Cleanup (<code>./scripts/destroy.sh</code> — Stop Billing!)</b></summary>
 
 ```bash
 terraform init -reconfigure -backend-config=envs/prod/backend.hcl

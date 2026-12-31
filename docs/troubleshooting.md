@@ -8,7 +8,7 @@
 - **Cause:** Another `terraform apply` is running, or a previous run crashed leaving a `.tflock` file in S3.
 - **Fix:** First confirm no teammate or CI job is running. Only then run `terraform force-unlock <LOCK_ID>`.
 
-## 3. `BucketAlreadyExists` during `bootstrap-state.sh`
+## 3. `BucketAlreadyExists` during `./scripts/deploy.sh` bootstrap
 - **Cause:** S3 bucket names are globally unique across all AWS accounts.
 - **Fix:** Choose a unique name including your initials or account ID suffix.
 
