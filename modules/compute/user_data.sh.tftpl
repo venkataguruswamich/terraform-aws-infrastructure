@@ -11,14 +11,24 @@ BUNDLE_PATH="/tmp/cloude-ops-latest.tar.gz"
 HAS_BUNDLE="false"
 
 if [[ -n "${assets_bucket_name}" ]]; then
-  echo "Downloading cloude-ops release bundle from s3://${assets_bucket_name}/${app_bundle_key}..."
-  if aws s3 cp "s3://${assets_bucket_name}/${app_bundle_key}" "$${BUNDLE_PATH}" --region "${aws_region}"; then
-    tar -xzf "$${BUNDLE_PATH}" -C /opt/webapp
-    rm -f "$${BUNDLE_PATH}"
-    HAS_BUNDLE="true"
-    echo "cloude-ops release bundle extracted successfully."
-  else
-    echo "WARN: Release bundle not found in S3 yet; using minimal fallback server until uploaded."
+  MAX_ATTEMPTS=18
+  SLEEP_SECONDS=10
+  for ATTEMPT in $(seq 1 "$${MAX_ATTEMPTS}"); do
+    echo "[cloude-ops boot] Attempt $${ATTEMPT}/$${MAX_ATTEMPTS}: downloading s3://${assets_bucket_name}/${app_bundle_key}..."
+    if aws s3 cp "s3://${assets_bucket_name}/${app_bundle_key}" "$${BUNDLE_PATH}" --region "${aws_region}"; then
+      tar -xzf "$${BUNDLE_PATH}" -C /opt/webapp
+      rm -f "$${BUNDLE_PATH}"
+      HAS_BUNDLE="true"
+      echo "[cloude-ops boot] Release bundle extracted successfully on attempt $${ATTEMPT}."
+      break
+    fi
+    if [[ "$${ATTEMPT}" -lt "$${MAX_ATTEMPTS}" ]]; then
+      echo "[cloude-ops boot] Bundle not available yet; retrying in $${SLEEP_SECONDS}s..."
+      sleep "$${SLEEP_SECONDS}"
+    fi
+  done
+  if [[ "$${HAS_BUNDLE}" != "true" ]]; then
+    echo "[cloude-ops boot] WARN: Release bundle not found in S3 after $${MAX_ATTEMPTS} attempts; using minimal fallback server."
   fi
 fi
 

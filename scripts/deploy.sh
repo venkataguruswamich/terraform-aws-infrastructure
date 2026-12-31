@@ -96,7 +96,23 @@ if [[ -n "${ASSETS_BUCKET}" ]]; then
   aws s3 cp "${STAGE_DIR}/cloude-ops-latest.tar.gz" \
     "s3://${ASSETS_BUCKET}/releases/cloude-ops-latest.tar.gz" \
     --region "${AWS_REGION}"
+
+  ASG_NAME="$(terraform output -raw asg_name 2>/dev/null || true)"
+  if [[ -n "${ASG_NAME}" ]]; then
+    echo "=== 6. Triggering automatic ASG rolling instance refresh for '${ASG_NAME}' ==="
+    if REFRESH_ERR="$(aws autoscaling start-instance-refresh \
+      --auto-scaling-group-name "${ASG_NAME}" \
+      --region "${AWS_REGION}" \
+      --preferences '{"MinHealthyPercentage":50,"InstanceWarmup":90}' 2>&1)"; then
+      echo "ASG rolling instance refresh triggered automatically for '${ASG_NAME}'."
+      echo "${REFRESH_ERR}"
+    elif echo "${REFRESH_ERR}" | grep -q "InstanceRefreshInProgress"; then
+      echo "INFO: An ASG instance refresh is already in progress for '${ASG_NAME}'; skipping duplicate trigger."
+    else
+      echo "WARN: Could not trigger ASG instance refresh: ${REFRESH_ERR}"
+    fi
+  fi
 fi
 
-echo "=== 6. Outputs ==="
+echo "=== 7. Outputs ==="
 terraform output

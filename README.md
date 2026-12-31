@@ -191,19 +191,11 @@ cp envs/prod/terraform.tfvars.example envs/prod/terraform.tfvars
 
 ```bash
 # Auto-bootstraps S3 state bucket (if missing), runs init -> fmt -> validate -> plan -> confirm -> apply,
-# then builds the React 18 frontend + packages FastAPI backend and uploads to S3 assets bucket!
+# builds & uploads the cloude-ops bundle to S3, AND automatically triggers a rolling ASG instance refresh!
 ./scripts/deploy.sh prod     # or: ./scripts/deploy.sh dev
 ```
 
-*(To refresh running EC2 instances immediately after uploading a new bundle:)*
-```bash
-aws autoscaling start-instance-refresh \
-  --auto-scaling-group-name "$(terraform output -raw asg_name)" \
-  --region ap-south-1 --profile "${AWS_PROFILE}" \
-  --preferences '{"MinHealthyPercentage":50,"InstanceWarmup":90}'
-```
-
-> **How EC2 Boots the Full Dashboard:** `modules/compute/user_data.sh.tftpl` downloads `s3://<YOUR_ASSETS_BUCKET>/releases/cloude-ops-latest.tar.gz` via the **free S3 VPC Gateway Endpoint** (zero NAT data charges, zero SSH port `22`, IMDSv2 enforced), installs Python dependencies into `/opt/webapp/.venv`, and runs `uvicorn main:app` via `systemd` — serving the complete **React 18 + Vite + Tailwind + Recharts** UI, `/health`, `/info`, `/api/*`, and `WS /ws/telemetry` on port **`8080`**.
+> **Zero Race Condition on Boot:** `scripts/deploy.sh` automatically triggers an ASG rolling instance refresh right after uploading `cloude-ops-latest.tar.gz` to S3 (gracefully ignoring `InstanceRefreshInProgress`). In addition, `modules/compute/user_data.sh.tftpl` retries downloading `s3://<YOUR_ASSETS_BUCKET>/releases/cloude-ops-latest.tar.gz` up to **18 times (10s apart, ~3 min window)** via the **free S3 VPC Gateway Endpoint** — logging every attempt to `/var/log/cloud-init-output.log` — before ever falling back. Once extracted, `systemd` runs `uvicorn main:app` serving the full **React 18 + Vite + Tailwind + Recharts** UI, `/health`, `/info`, `/api/*`, and `WS /ws/telemetry` on port **`8080`**.
 
 </details>
 
