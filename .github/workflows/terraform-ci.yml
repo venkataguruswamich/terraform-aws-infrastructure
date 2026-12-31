@@ -22,8 +22,8 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: Run sample app unit tests
-        run: cd app && python3 -m unittest -v
+      - name: Run cloude-ops backend unit & contract tests
+        run: cd app/backend && python3 -m unittest -v
 
       - uses: hashicorp/setup-terraform@v3
         with:

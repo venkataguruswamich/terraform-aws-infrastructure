@@ -34,12 +34,16 @@ tfplan*
 *.crt
 credentials.json
 
-# Scan reports & Python cache
+# Scan reports, Python cache & Node artifacts
 reports/
 *.sarif
 __pycache__/
 *.pyc
 .pytest_cache/
+.venv/
+venv/
+node_modules/
+dist/
 
 # IDE & OS
 .idea/

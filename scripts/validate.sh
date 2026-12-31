@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-echo "=== 1. Running Python sample application unit tests ==="
-(cd app && python3 -m unittest -v)
+echo "=== 1. Running cloude-ops backend unit & contract tests ==="
+(cd app/backend && python3 -m unittest -v)
 
 echo "=== 2. Checking Terraform formatting ==="
 terraform fmt -check -recursive

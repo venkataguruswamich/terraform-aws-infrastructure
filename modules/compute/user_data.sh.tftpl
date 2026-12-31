@@ -27,21 +27,28 @@ class AppHandler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         if self.path == "/health":
-            self._send_json(200, {"status": "UP", "service": "terraform-web-app"})
+            self._send_json(200, {
+                "status": "UP",
+                "service": "cloude-ops",
+                "mode": os.environ.get("DEMO_MODE", "false"),
+                "region": "${aws_region}",
+            })
         elif self.path == "/info":
             self._send_json(200, {
-                "service": "terraform-web-app",
+                "service": "cloude-ops",
                 "environment": os.environ.get("APP_ENV", "${environment}"),
+                "region": "${aws_region}",
+                "mode": "live-aws",
                 "hostname": socket.gethostname(),
                 "timestamp": datetime.now(timezone.utc).isoformat(),
             })
         elif self.path == "/":
             html = (
-                "<html><body style='font-family:sans-serif;margin:2rem'>"
-                "<h1>Terraform Multi-Tier AWS Infrastructure</h1>"
-                "<p>Environment: ${environment}</p>"
+                "<html><body style='background:#060913;color:#e2e8f0;font-family:sans-serif;margin:2rem'>"
+                "<h1>cloude-ops Multi-Cloud Command Center</h1>"
+                "<p>Environment: ${environment} | Region: ${aws_region} | Mode: live-aws (DEMO_MODE=false)</p>"
                 "<p>Host: " + socket.gethostname() + "</p>"
-                "<p><a href='/health'>/health</a> | <a href='/info'>/info</a></p>"
+                "<p><a style='color:#22d3ee' href='/health'>/health</a> | <a style='color:#22d3ee' href='/info'>/info</a></p>"
                 "</body></html>"
             ).encode("utf-8")
             self.send_response(200)

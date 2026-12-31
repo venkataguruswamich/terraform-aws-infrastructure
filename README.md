@@ -10,7 +10,7 @@ A complete, modular, multi-tier **AWS infrastructure** provisioned with **Terraf
 - **Compute & Load Balancing:** Hardened public **Application Load Balancer** (optional access logs, HTTPS redirect & WAFv2) forwarding to an **Auto Scaling Group** of EC2 instances with **IMDSv2** and **SSM Session Manager**.
 - **Storage & Encryption:** Private, versioned, encrypted **S3 buckets** plus an optional rotating **KMS Customer-Managed Key** (`enable_kms_cmk`).
 - **State, Monitoring & CI/CD:** Encrypted **S3 remote state with native lockfiles (`use_lockfile = true`)**, CloudWatch logs/alarms/dashboard + SNS alerts, and **GitHub Actions** running `fmt`, `validate`, `TFLint`, `Gitleaks`, `Checkov`, and `Trivy` on every PR.
-- **App & FinOps Design:** Includes the **OmniCloud FinOps** Python web app (Docker-ready, with `/health` and `/info`) and feature flags that keep `dev` low-cost while enabling full high availability in `prod`.
+- **App & FinOps Design:** Includes the unified **`cloude-ops` Multi-Cloud Command Center** (`app/backend/` FastAPI + WebSockets + `boto3`, `app/frontend/` React 18 + Vite + Tailwind + Recharts) running on port `8080` behind the ALB, plus feature flags that keep `dev` low-cost while enabling full high availability in `prod`.
 
 > **In one sentence:** *A modular, production-ready AWS multi-tier infrastructure built with Terraform `>= 1.10`, native S3 state locking, zero-SSH SSM access, automated DevSecOps CI/CD gates, and cost-controlled `dev`/`prod` environments.*
 
@@ -99,7 +99,10 @@ terraform-aws-infrastructure/
 ├── envs/
 │   ├── dev/                    # backend.hcl.example & terraform.tfvars.example (no NAT)
 │   └── prod/                   # backend.hcl.example & terraform.tfvars.example (NAT + HA)
-├── app/                        # OmniCloud FinOps Python web app, UI templates, tests & Docker
+├── app/
+│   ├── backend/                # cloude-ops FastAPI + WebSockets + boto3 + test_main.py
+│   ├── frontend/               # React 18 + TypeScript + Vite + Tailwind + Recharts UI
+│   └── start.sh                # Local dual-service launcher (backend + frontend)
 ├── scripts/                    # bootstrap-state, validate, provision, destroy, security-scan
 ├── .github/workflows/          # terraform-ci.yml & terraform-plan-oidc.yml.example
 ├── .tflint.hcl, .checkov.yaml  # IaC linting & security policy configs
@@ -151,7 +154,7 @@ chmod +x scripts/*.sh
 # 2. Optional: run local security scans (gitleaks, trivy, checkov if installed)
 ./scripts/security-scan.sh
 
-# 3. Optional: run OmniCloud FinOps locally via Docker Compose
+# 3. Optional: run the unified cloude-ops stack locally via Docker Compose (port 8080)
 cp .env.example .env
 docker compose up --build -d
 curl -s http://localhost:8080/health
@@ -159,7 +162,7 @@ curl -s http://localhost:8080/info
 docker compose down
 ```
 
-**Expected output:** All Python unit tests print `OK`, `terraform validate` prints `Success! The configuration is valid.`, and `/health` returns `{"status": "UP", "service": "terraform-web-app"}`.
+**Expected output:** All `app/backend/` unit & contract tests print `OK`, `terraform validate` prints `Success! The configuration is valid.`, and `/health` returns `{"status": "UP", "service": "cloude-ops", ...}`.
 
 </details>
 
@@ -358,10 +361,37 @@ cp envs/prod/terraform.tfvars.example envs/prod/terraform.tfvars
 <summary><b>⚙️ Step 10: Configure Production Variables</b></summary>
 
 Edit `envs/prod/terraform.tfvars`:
-- Set `alarm_email = "<YOUR_ALERT_EMAIL>"` for SNS notifications.
-- Keep `enable_nat_gateway = true`, `enable_s3_endpoint = true`, `enable_alb_access_logs = true`, `enable_kms_cmk = true`, `instance_type = "t3.small"`, `min_size = 2`, `desired_capacity = 2`, `max_size = 6`, and `force_destroy_buckets = false`.
-- Optional: set `enable_waf = true` to attach AWS WAFv2 Managed Rules (adds hourly fee).
-- Leave `certificate_arn = ""` for initial HTTP-only testing, or provide a validated ACM certificate ARN in `ap-south-1` to enable HTTPS.
+- 1. Clear the stale local state in bootstrap/ so Terraform starts fresh
+  ```bash
+  rm -f bootstrap/terraform.tfstate bootstrap/terraform.tfstate.backup
+  ```
+- 2. Ensure your AWS profile is active
+  ,,,bash
+  export AWS_PROFILE="terraform-proc"
+  ,,,
+- 3. Create your new S3 remote state bucket
+  ,,,bash
+  ./scripts/bootstrap-state.sh cloude-ops-terraform-aws-infrastructure-742016294380-ap-south-1 ap-south-1
+  ,,,
+- 4. Ensure envs/prod/backend.hcl uses the new lowercase bucket name
+,,,bash
+   cat << 'EOF' > envs/prod/backend.hcl
+   bucket       = "cloude-ops-terraform-aws-infrastructure-742016294380-ap-south-1"
+   key          = "prod/terraform.tfstate"
+   region       = "ap-south-1"
+   encrypt      = true
+   use_lockfile = true
+   EOF
+ ,,,
+
+- 5. Ensure project_name is lowercase in envs/prod/terraform.tfvars
+  ,,,
+    sed -i 's/project_name *= *"Cloude_ops"/project_name = "cloude-ops"/' envs/prod/terraform.tfvars
+  ,,,
+- 6. Provision your prod infrastructure
+  ,,,bash
+    ./scripts/provision.sh prod
+  ,,,
 
 </details>
 
@@ -414,7 +444,7 @@ Check both application endpoints:
 curl -i "http://${ALB_DNS_NAME}/health"
 curl -i "http://${ALB_DNS_NAME}/info"
 ```
-- **Expected `/health` response:** HTTP `200 OK` with JSON body `{"status": "UP", "service": "terraform-web-app"}`.
+- **Expected `/health` response:** HTTP `200 OK` with JSON body `{"status": "UP", "service": "cloude-ops", ...}`.
 - **Expected `/info` response:** HTTP `200 OK` with JSON containing `service`, `environment` (`"prod"`), `hostname`, and UTC `timestamp`.
 
 Verify Auto Scaling instances and ALB target health using AWS CLI:
