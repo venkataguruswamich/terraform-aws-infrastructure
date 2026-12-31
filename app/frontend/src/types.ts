@@ -1,13 +1,15 @@
 export type CloudFilter = 'all' | 'aws' | 'gcp' | 'azure';
 export type EnvFilter = 'prod' | 'staging' | 'dev';
-export type RegionFilter = 'ap-south-1' | 'us-east-1' | 'europe-west1';
-export type NavView = 'overview' | 'finops' | 'security' | 'chaos' | 'logs';
+export type RangeFilter = '15m' | '1h' | '6h' | '24h';
 
 export interface TelemetryPoint {
   time: string;
   cpu: number;
   memory: number;
   network_mbps: number;
+  http_2xx: number;
+  http_4xx: number;
+  http_5xx: number;
 }
 
 export interface TopologyNode {
@@ -15,6 +17,7 @@ export interface TopologyNode {
   title: string;
   subtitle: string;
   cloud: string;
+  az: string;
   status: 'healthy' | 'warning' | 'critical';
   cidr: string;
   ports: string;
@@ -22,118 +25,69 @@ export interface TopologyNode {
   rules: string[];
 }
 
-export interface ChaosEvent {
-  timestamp: string;
-  severity: string;
-  cloud: string;
-  message: string;
-}
-
 export interface OverviewResponse {
   mode: string;
   cloud: CloudFilter;
   env: EnvFilter;
+  range: RangeFilter;
   region: string;
   kpis: {
+    healthy_nodes: number;
     active_nodes: number;
     max_nodes: number;
-    fleet_type: string;
+    alb_rps: number;
+    alb_p95_ms: number;
+    rds_cpu: number;
+    rds_conns: number;
     cpu_percent: number;
     memory_percent: number;
     daily_burn_usd: number;
     projected_monthly_usd: number;
-    burn_delta_pct: number;
+    open_alerts: number;
     devsecops_score: number;
-    compliance_grade: string;
   };
   telemetry: TelemetryPoint[];
   topology: TopologyNode[];
-  chaos: {
-    active: boolean;
-    cooldown_sec: number;
-    events: ChaosEvent[];
-  };
 }
 
-export interface FinOpsResponse {
-  cloud: CloudFilter;
-  monthly_budget_usd: number;
-  current_month_usd: number;
-  spend_series: Array<{
-    month: string;
-    aws: number;
-    gcp: number;
-    azure: number;
-    compute: number;
-    network: number;
-    storage: number;
-    monitoring: number;
-  }>;
-  free_tier: Array<{
-    cloud: string;
-    metric: string;
-    used: number;
-    limit: number;
-    unit: string;
-  }>;
-  recommendations: Array<{
-    id: string;
-    cloud: string;
-    resource: string;
-    issue: string;
-    action: string;
-    monthly_savings_usd: number;
-    impact: string;
-  }>;
+export interface IncidentItem {
+  id: string;
+  severity: 'CRITICAL' | 'WARNING' | 'INFO';
+  source: string;
+  cloud: string;
+  title: string;
+  resource: string;
+  acknowledged: boolean;
+  ack_by: string | null;
+  ts: string;
 }
 
-export interface SecurityAuditResponse {
-  score: number;
-  grade: string;
-  remote_state: {
-    backend: string;
-    bucket: string;
-    encryption: string;
-    versioning: string;
-    last_apply: string;
-    drift_status: string;
-  };
-  findings: Array<{
-    id: string;
-    tool: string;
-    severity: string;
-    resource: string;
-    status: string;
-    summary: string;
-    remediation: string;
-  }>;
-  network_matrix: Array<{
-    layer: string;
-    port: string;
-    protocol: string;
-    source: string;
-    state: string;
-  }>;
+export interface DeepProbe {
+  component: string;
+  status: string;
+  latency_ms: number;
+  detail: string;
 }
 
-export interface LogsResponse {
-  logs: Array<{ ts: string; level: string; source: string; msg: string }>;
-  artifacts: Array<{
-    name: string;
-    cloud: string;
-    size: string;
-    checksum: string;
-    storage_class: string;
-    updated: string;
-  }>;
+export interface AuditEntry {
+  id: string;
+  ts: string;
+  actor: string;
+  action: string;
+  target: string;
+  result: string;
 }
 
 export interface WsTick extends TelemetryPoint {
+  alb_rps: number;
+  alb_p95_ms: number;
+  rds_cpu: number;
+  rds_conns: number;
   active_nodes: number;
   min_nodes: number;
   max_nodes: number;
+  open_alerts: number;
   chaos_active: boolean;
   cooldown_sec: number;
   target_cloud: string;
-  events: ChaosEvent[];
 }
